@@ -3,16 +3,26 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 type Comeback = { kind: string; text: string };
-type Batch = { id: number; at: string; items: Comeback[] };
+type Batch = { id: number; items: Comeback[] };
 type Line = { t: number; text: string };
 type Fact = { claim: string; verdict: string; why: string; sources: { title: string; url: string }[] };
-type Tab = "live" | "fact" | "prep";
+type Screen = "setup" | "live" | "prep" | "fact";
 
 // The browser's built-in speech recognition (Chrome, Edge, Safari). Typed loosely on purpose.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Recognizer = any;
 
 const WINDOW_MS = 60_000; // send the last 60 seconds of speech
+
+const SUGGESTED = [
+  "Does God exist?",
+  "Abortion",
+  "Gun control",
+  "Immigration",
+  "Christianity vs Islam",
+  "Trump",
+  "Capitalism vs socialism",
+];
 
 function useSaved(key: string, initial: string) {
   const [v, setV] = useState(initial);
@@ -51,18 +61,21 @@ async function copy(text: string) {
   }
 }
 
-function CopyBtn({ text }: { text: string }) {
+/** A comeback card: tap anywhere on it to copy. */
+function CopyCard({ kind, text, small }: { kind?: string; text: string; small?: boolean }) {
   const [done, setDone] = useState(false);
   return (
     <button
-      className="btn small"
+      className={`cb ${done ? "copied" : ""} ${small ? "small" : ""}`}
       onClick={async () => {
         await copy(text);
         setDone(true);
-        setTimeout(() => setDone(false), 1200);
+        setTimeout(() => setDone(false), 1500);
       }}
     >
-      {done ? "Copied" : "Copy"}
+      <span className="tap">{done ? "Copied ✓" : "Tap to copy"}</span>
+      {kind && <div className="kind">{kind}</div>}
+      <div className="text">{text}</div>
     </button>
   );
 }
@@ -72,6 +85,23 @@ function verdictClass(v: string) {
   if (v.startsWith("FALSE") || v.startsWith("MOSTLY FALSE")) return "v-bad";
   if (v.startsWith("MISLEADING")) return "v-warn";
   return "v-none";
+}
+
+function FactResult({ fact }: { fact: Fact }) {
+  return (
+    <>
+      <div className={`verdict ${verdictClass(fact.verdict)}`}>{fact.verdict || "RESULT"}</div>
+      {fact.claim && <p className="hint" style={{ marginTop: 0 }}>Claim: {fact.claim}</p>}
+      <CopyCard text={fact.why} small />
+      {fact.sources.length > 0 && (
+        <div className="sources">
+          {fact.sources.map((s) => (
+            <a key={s.url} href={s.url} target="_blank" rel="noreferrer">↗ {s.title}</a>
+          ))}
+        </div>
+      )}
+    </>
+  );
 }
 
 /** Tiny Markdown renderer for the prep sheet: headings, bullets, bold. */
@@ -103,14 +133,14 @@ function Sheet({ md }: { md: string }) {
 }
 
 export default function Home() {
-  const [tab, setTab] = useState<Tab>("live");
+  const [screen, setScreen] = useState<Screen>("setup");
   const [topic, setTopic] = useSaved("dc.topic", "");
   const [side, setSide] = useSaved("dc.side", "");
   const [code, setCode] = useSaved("dc.code", "");
   const [every, setEvery] = useSaved("dc.every", "15");
   const [demo, setDemo] = useState(false);
 
-  // ----- Live -----
+  // ----- Listening + comebacks -----
   const [listening, setListening] = useState(false);
   const [supported, setSupported] = useState(true);
   const [lines, setLines] = useState<Line[]>([]);
@@ -137,8 +167,8 @@ export default function Home() {
     scrollRef.current?.scrollTo({ top: 1e9 });
   }, [lines, interim]);
 
-  const recentText = useCallback(() => {
-    const cutoff = Date.now() - WINDOW_MS;
+  const recentText = useCallback((ms = WINDOW_MS) => {
+    const cutoff = Date.now() - ms;
     return linesRef.current.filter((l) => l.t >= cutoff).map((l) => l.text).join(" ");
   }, []);
 
@@ -151,9 +181,7 @@ export default function Home() {
       try {
         const data = await api<{ comebacks: Comeback[] }>("/api/comebacks", { transcript, topic, side }, code);
         setDemo(Boolean(data.demo));
-        setBatches((b) =>
-          [{ id: Date.now(), at: new Date().toLocaleTimeString([], { minute: "2-digit", second: "2-digit" }), items: data.comebacks }, ...b].slice(0, 6)
-        );
+        setBatches((b) => [{ id: Date.now(), items: data.comebacks }, ...b].slice(0, 8));
       } catch (e) {
         setLiveErr((e as Error).message);
       } finally {
@@ -177,10 +205,10 @@ export default function Home() {
     return () => clearInterval(id);
   }, [listening, every, getComebacks, recentText]);
 
-  const start = async () => {
+  const startListening = async () => {
     const w = window as unknown as Record<string, new () => Recognizer>;
     const SR = w.SpeechRecognition || w.webkitSpeechRecognition;
-    if (!SR) return;
+    if (!SR || wantRef.current) return;
     const rec = new SR();
     rec.continuous = true;
     rec.interimResults = true;
@@ -198,7 +226,7 @@ export default function Home() {
     };
     rec.onerror = (ev: Recognizer) => {
       if (ev.error === "not-allowed" || ev.error === "service-not-allowed") {
-        setLiveErr("Microphone blocked. Allow mic access for this site in your browser settings.");
+        setLiveErr("Microphone blocked. Allow mic access for this site in your browser settings, then tap Resume.");
         wantRef.current = false;
         setListening(false);
       }
@@ -226,13 +254,29 @@ export default function Home() {
     }
   };
 
-  const stop = () => {
+  const stopListening = () => {
     wantRef.current = false;
     recRef.current?.stop();
     setListening(false);
     setInterim("");
     wakeRef.current?.release().catch(() => {});
     wakeRef.current = null;
+  };
+
+  const goLive = () => {
+    setScreen("live");
+    if (supported) startListening();
+    window.scrollTo({ top: 0 });
+  };
+
+  const endDebate = () => {
+    stopListening();
+    setScreen("setup");
+  };
+
+  const comebacksNow = () => {
+    lastSentRef.current = Date.now();
+    getComebacks(recentText() || linesRef.current.slice(-5).map((l) => l.text).join(" "));
   };
 
   // ----- Fact check -----
@@ -257,12 +301,16 @@ export default function Home() {
     }
   };
 
+  // Checks the last ~30 seconds of what it heard, and shows the answer right on the live screen.
   const factFromLive = () => {
-    const last = linesRef.current.filter((l) => l.t >= Date.now() - 30_000).map((l) => l.text).join(" ");
-    const text = last || linesRef.current.slice(-3).map((l) => l.text).join(" ");
+    const text = recentText(30_000) || linesRef.current.slice(-3).map((l) => l.text).join(" ");
+    if (!text) {
+      setFactErr("Nothing heard yet to check.");
+      return;
+    }
     setClaim(text);
-    setTab("fact");
     runFact(text);
+    window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
   // ----- Prep -----
@@ -285,162 +333,100 @@ export default function Home() {
     }
   };
 
-  const factCard = (
-    <div className="card">
-      <h2>Fact check</h2>
-      <textarea
-        placeholder="Paste or type what they claimed…"
-        value={claim}
-        onChange={(e) => setClaim(e.target.value)}
-      />
-      <div className="row" style={{ marginTop: 10 }}>
-        <button className="btn teal" disabled={factBusy || !claim.trim()} onClick={() => runFact(claim)}>
-          {factBusy ? "Checking…" : "Check it"}
-        </button>
-      </div>
-      {factErr && <div className="error">{factErr}</div>}
-      {fact && (
-        <div style={{ marginTop: 14 }}>
-          <div className={`verdict ${verdictClass(fact.verdict)}`}>{fact.verdict || "RESULT"}</div>
-          {fact.claim && <p className="hint">Claim: {fact.claim}</p>}
-          <div className="comeback">
-            <div className="body"><div className="text">{fact.why}</div></div>
-            <CopyBtn text={fact.why} />
-          </div>
-          {fact.sources.length > 0 && (
-            <div className="sources">
-              {fact.sources.map((s) => (
-                <a key={s.url} href={s.url} target="_blank" rel="noreferrer">↗ {s.title}</a>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-    </div>
-  );
+  const [editing, setEditing] = useState(false);
+  const latest = batches[0];
+  const earlier = batches.slice(1);
+  const demoBadge = demo && <span className="badge">Demo: sample answers</span>;
 
-  return (
-    <div className="wrap">
-      <header>
-        <div className="logo">Debate<span>Coach</span></div>
-        {demo && <span className="badge">Demo mode: sample answers</span>}
-      </header>
+  // ================= SCREENS =================
 
-      <div className="tabs">
-        <button className={tab === "live" ? "on" : ""} onClick={() => setTab("live")}>Live</button>
-        <button className={tab === "fact" ? "on" : ""} onClick={() => setTab("fact")}>Fact check</button>
-        <button className={tab === "prep" ? "on" : ""} onClick={() => setTab("prep")}>Prep</button>
-      </div>
+  if (screen === "setup") {
+    return (
+      <div className="wrap" style={{ maxWidth: 560 }}>
+        <header>
+          <div className="logo">Debate<span>Coach</span></div>
+          {demoBadge}
+        </header>
+        <h1 className="screen-title">What are you debating?</h1>
+        <p className="sub">Set this once. Then tap Go live and put this device next to your phone.</p>
 
-      {tab === "live" && (
-        <div className="grid">
+        <div className="card stack">
           <div>
-            <div className="card">
-              {!supported && (
-                <p className="error">
-                  This browser can&apos;t listen. Use Chrome (computer or Android) or Safari (iPhone/iPad). You can still type below.
-                </p>
-              )}
-              {listening ? (
-                <button className="btn big" onClick={stop}>■ Stop</button>
-              ) : (
-                <button className="btn big primary" disabled={!supported} onClick={start}>● Start listening</button>
-              )}
-              <div className="status">
-                <span className={`dot ${listening ? "live" : ""}`} />
-                {listening ? (liveBusy ? "Thinking of comebacks…" : `Listening. New comebacks every ${every}s.`) : "Not listening."}
-              </div>
-              <div className="row">
-                <button className="btn" disabled={liveBusy || lines.length === 0} onClick={() => { lastSentRef.current = Date.now(); getComebacks(recentText()); }}>
-                  Comebacks now
-                </button>
-                <button className="btn teal" disabled={factBusy || lines.length === 0} onClick={factFromLive}>
-                  Fact check that
-                </button>
-              </div>
-              {liveErr && <div className="error">{liveErr}</div>}
-            </div>
-
-            <div className="card">
-              <h2>Comebacks</h2>
-              {batches.length === 0 && (
-                <p className="hint">Tap Start and put this device next to your phone&apos;s speaker. Comebacks show up here. Tap Copy and paste into TikTok, or just say them.</p>
-              )}
-              {batches.map((b, bi) => (
-                <div key={b.id} className={bi > 0 ? "older" : ""}>
-                  {bi === 1 && <p className="hint">Earlier</p>}
-                  {(bi === 0 ? b.items : b.items.slice(0, 1)).map((c, i) => (
-                    <div className="comeback" key={i}>
-                      <div className="body">
-                        <div className="kind">{c.kind}</div>
-                        <div className="text">{c.text}</div>
-                      </div>
-                      <CopyBtn text={c.text} />
-                    </div>
-                  ))}
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <div>
-            <div className="card">
-              <h2>What it hears</h2>
-              <div className="transcript" ref={scrollRef}>
-                {lines.slice(-30).map((l) => l.text).join(" ")}{" "}
-                <span className="interim">{interim}</span>
-                {lines.length === 0 && !interim && "Nothing yet."}
-              </div>
-              <label>Or type what they said</label>
-              <div className="row">
-                <input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="e.g. Crime went up 50% last year"
-                  onKeyDown={(e) => { if (e.key === "Enter" && typed.trim()) { getComebacks(typed); setTyped(""); } }} />
-              </div>
-              <div className="row" style={{ marginTop: 8 }}>
-                <button className="btn" disabled={liveBusy || !typed.trim()} onClick={() => { getComebacks(typed); setTyped(""); }}>Get comebacks</button>
-                <button className="btn" disabled={lines.length === 0} onClick={() => setLines([])}>Clear</button>
-              </div>
-            </div>
-
-            <div className="card">
-              <h2>Debate setup</h2>
-              <label>Topic</label>
-              <input value={topic} onChange={(e) => setTopic(e.target.value)} placeholder="e.g. Should the US ban TikTok?" />
-              <label>My side</label>
-              <input value={side} onChange={(e) => setSide(e.target.value)} placeholder="e.g. Against the ban" />
-              <div className="row">
-                <div>
-                  <label>New comebacks every</label>
-                  <select value={every} onChange={(e) => setEvery(e.target.value)}>
-                    <option value="10">10 seconds</option>
-                    <option value="15">15 seconds</option>
-                    <option value="20">20 seconds</option>
-                    <option value="30">30 seconds</option>
-                  </select>
-                </div>
-                <div>
-                  <label>Access code (if you have one)</label>
-                  <input value={code} onChange={(e) => setCode(e.target.value)} type="password" />
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {tab === "fact" && factCard}
-
-      {tab === "prep" && (
-        <div className="grid">
-          <div className="card">
-            <h2>Prep a debate</h2>
             <label>Topic</label>
-            <input value={topic} onChange={(e) => setTopic(e.target.value)} placeholder="e.g. Is religion good for society?" />
-            <label>My side</label>
-            <input value={side} onChange={(e) => setSide(e.target.value)} placeholder="e.g. Yes" />
-            <label>Notes or a clip transcript to review (optional)</label>
-            <textarea value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Paste what your opponent said in a past debate…" />
-            <button className="btn primary big" style={{ marginTop: 12 }} disabled={prepBusy || !topic.trim()} onClick={runPrep}>
+            <input value={topic} onChange={(e) => setTopic(e.target.value)} placeholder="Type any topic, or pick one below" />
+            <div className="chips">
+              {SUGGESTED.map((t) => (
+                <button key={t} className={`chip ${topic === t ? "on" : ""}`} onClick={() => setTopic(t)}>{t}</button>
+              ))}
+            </div>
+          </div>
+          <div>
+            <label>Your side</label>
+            <input value={side} onChange={(e) => setSide(e.target.value)} placeholder="e.g. Yes, God exists" />
+          </div>
+
+          <button className="btn big primary" onClick={goLive} style={{ marginTop: 16 }}>
+            ● Go live
+          </button>
+          {!supported && (
+            <p className="error">
+              This browser can&apos;t listen. Use Chrome (computer or Android) or Safari (iPhone/iPad). You can still type what they say.
+            </p>
+          )}
+          {sheet && <p className="hint">✓ Prep sheet ready. You&apos;ll see it on the live screen.</p>}
+
+          <details className="more">
+            <summary>Settings</summary>
+            <div className="row">
+              <div>
+                <label>New comebacks every</label>
+                <select value={every} onChange={(e) => setEvery(e.target.value)}>
+                  <option value="10">10 seconds</option>
+                  <option value="15">15 seconds</option>
+                  <option value="20">20 seconds</option>
+                  <option value="30">30 seconds</option>
+                </select>
+              </div>
+              <div>
+                <label>Access code (if you have one)</label>
+                <input value={code} onChange={(e) => setCode(e.target.value)} type="password" />
+              </div>
+            </div>
+          </details>
+        </div>
+
+        <div className="row">
+          <button className="btn" onClick={() => setScreen("prep")}>📝 Prep this topic first</button>
+          <button className="btn" onClick={() => { setFact(null); setFactErr(""); setScreen("fact"); }}>✓ Fact check something</button>
+        </div>
+      </div>
+    );
+  }
+
+  if (screen === "prep") {
+    return (
+      <div className="wrap">
+        <header>
+          <button className="link" onClick={() => setScreen("setup")}>← Back</button>
+          {demoBadge}
+        </header>
+        <h1 className="screen-title">Prep your debate</h1>
+        <p className="sub">Get your opening, best points, their likely attacks with answers, and trap questions.</p>
+        <div className="grid">
+          <div className="card stack">
+            <div>
+              <label>Topic</label>
+              <input value={topic} onChange={(e) => setTopic(e.target.value)} placeholder="e.g. Is religion good for society?" />
+            </div>
+            <div>
+              <label>Your side</label>
+              <input value={side} onChange={(e) => setSide(e.target.value)} placeholder="e.g. Yes" />
+            </div>
+            <div>
+              <label>Paste what an opponent said before (optional)</label>
+              <textarea value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="A past debate, a clip transcript, their usual arguments…" />
+            </div>
+            <button className="btn primary big" disabled={prepBusy || !topic.trim()} onClick={runPrep}>
               {prepBusy ? "Building your prep sheet…" : "Build prep sheet"}
             </button>
             {prepErr && <div className="error">{prepErr}</div>}
@@ -449,15 +435,160 @@ export default function Home() {
             <h2>Prep sheet</h2>
             {sheet ? (
               <>
-                <div style={{ textAlign: "right" }}><CopyBtn text={sheet} /></div>
                 <Sheet md={sheet} />
+                <button className="btn big primary" style={{ marginTop: 16 }} onClick={goLive}>● Go live with this</button>
               </>
             ) : (
-              <p className="hint">Your opening, best points, likely attacks with answers, and trap questions show up here.</p>
+              <p className="hint">Your sheet shows up here. It stays with you on the live screen.</p>
             )}
           </div>
         </div>
+      </div>
+    );
+  }
+
+  if (screen === "fact") {
+    return (
+      <div className="wrap" style={{ maxWidth: 640 }}>
+        <header>
+          <button className="link" onClick={() => setScreen("setup")}>← Back</button>
+          {demoBadge}
+        </header>
+        <h1 className="screen-title">Fact check</h1>
+        <p className="sub">Paste or type a claim. You get a verdict, a line to say, and sources.</p>
+        <div className="card stack">
+          <textarea placeholder="e.g. Most wars in history were caused by religion" value={claim} onChange={(e) => setClaim(e.target.value)} />
+          <button className="btn teal big" disabled={factBusy || !claim.trim()} onClick={() => runFact(claim)}>
+            {factBusy ? "Checking…" : "Check it"}
+          </button>
+          {factErr && <div className="error">{factErr}</div>}
+          {fact && <div style={{ marginTop: 6 }}><FactResult fact={fact} /></div>}
+        </div>
+      </div>
+    );
+  }
+
+  // ----- LIVE -----
+  return (
+    <div className="wrap live-wrap">
+      <div className="livebar">
+        <button className="link" onClick={endDebate} title="End debate">✕</button>
+        <button className="topic link" style={{ textAlign: "left", color: "inherit" }} onClick={() => setEditing((e) => !e)}>
+          <b>{topic || "Live debate"}</b>
+          <span>{side ? `You: ${side} · ` : ""}✎ change topic</span>
+        </button>
+        {supported && (
+          <button className="pill" onClick={listening ? stopListening : startListening}>
+            <span className={`dot ${listening ? "live" : ""}`} />
+            {listening ? "Listening" : "Paused · Resume"}
+          </button>
+        )}
+      </div>
+
+      {demo && <p style={{ margin: "0 0 10px" }}>{demoBadge}</p>}
+      {editing && (
+        <div className="card stack">
+          <p className="hint" style={{ margin: 0 }}>Change the topic any time. It keeps listening.</p>
+          <div className="row">
+            <div>
+              <label>Topic</label>
+              <input autoFocus value={topic} onChange={(e) => setTopic(e.target.value)} placeholder="Type the new topic" />
+            </div>
+            <div>
+              <label>Your side</label>
+              <input value={side} onChange={(e) => setSide(e.target.value)} placeholder="e.g. Against" />
+            </div>
+          </div>
+          <div className="chips">
+            {SUGGESTED.map((t) => (
+              <button key={t} className={`chip ${topic === t ? "on" : ""}`} onClick={() => setTopic(t)}>{t}</button>
+            ))}
+          </div>
+          <button className="btn primary" onClick={() => setEditing(false)}>Done</button>
+        </div>
       )}
+
+      <div className="grid">
+        <div>
+          {(factBusy || fact || factErr) && (
+            <div className="factbox">
+              <div className="top">
+                <h2 style={{ margin: 0 }}>Fact check</h2>
+                <button className="x" onClick={() => { setFact(null); setFactErr(""); }}>×</button>
+              </div>
+              {factBusy && <p className="thinking"><span className="dot live" /> Checking what they said…</p>}
+              {factErr && <div className="error">{factErr}</div>}
+              {fact && <div style={{ marginTop: 8 }}><FactResult fact={fact} /></div>}
+            </div>
+          )}
+
+          {liveBusy && <p className="thinking"><span className="dot live" /> Getting fresh comebacks…</p>}
+          {liveErr && <p className="error">{liveErr}</p>}
+
+          {latest ? (
+            latest.items.map((c, i) => <CopyCard key={`${latest.id}-${i}`} kind={c.kind} text={c.text} />)
+          ) : (
+            <div className="empty">
+              {listening
+                ? `Listening… Your first comebacks show up within ${every} seconds of them talking.`
+                : "Type what they said below, or tap Resume to listen."}
+              <br />Tap any comeback to copy it.
+            </div>
+          )}
+
+          {earlier.length > 0 && (
+            <details className="more">
+              <summary>Earlier comebacks ({earlier.length * 3})</summary>
+              {earlier.flatMap((b) => b.items.map((c, i) => <CopyCard key={`${b.id}-${i}`} kind={c.kind} text={c.text} small />))}
+            </details>
+          )}
+        </div>
+
+        <div>
+          <div className="card">
+            <h2>What it hears</h2>
+            <div className="transcript" ref={scrollRef}>
+              {lines.slice(-30).map((l) => l.text).join(" ")}{" "}
+              <span className="interim">{interim}</span>
+              {lines.length === 0 && !interim && "Nothing yet."}
+            </div>
+            <div className="row" style={{ marginTop: 10 }}>
+              <input
+                value={typed}
+                onChange={(e) => setTyped(e.target.value)}
+                placeholder="Or type what they said + Enter"
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && typed.trim()) {
+                    getComebacks(typed);
+                    setTyped("");
+                  }
+                }}
+              />
+            </div>
+          </div>
+
+          {sheet && (
+            <div className="card">
+              <details>
+                <summary style={{ cursor: "pointer", fontWeight: 700 }}>📝 My prep sheet</summary>
+                <Sheet md={sheet} />
+              </details>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="dock">
+        <div className="inner">
+          <button className="btn" disabled={liveBusy || (lines.length === 0 && !typed.trim())}
+            onClick={() => { if (typed.trim()) { getComebacks(typed); setTyped(""); } else comebacksNow(); }}>
+            ⚡ Comebacks now
+          </button>
+          <button className="btn teal" disabled={factBusy || lines.length === 0} onClick={factFromLive}>
+            ✓ Fact check that
+          </button>
+        </div>
+      </div>
     </div>
   );
 }

@@ -52,3 +52,45 @@ textarea { min-height: 90px; resize: vertical; }
 .sheet h2 { font-size: 16px; color: var(--accent2); text-transform: none; letter-spacing: 0; margin: 16px 0 6px; }
 .sheet ul { margin: 0; padding-left: 20px; }
 .sheet li, .sheet p { line-height: 1.45; margin: 3px 0; }
+
+/* ---- v0.2 flow ---- */
+.screen-title { font-size: 26px; font-weight: 800; margin: 8px 0 4px; letter-spacing: -0.02em; }
+.sub { color: var(--muted); margin: 0 0 16px; line-height: 1.4; }
+.stack > * + * { margin-top: 10px; }
+.link { background: none; border: 0; color: var(--muted); cursor: pointer; padding: 6px 0; font-size: 14px; }
+.link:hover { color: var(--text); }
+details.more { margin-top: 12px; }
+details.more summary { cursor: pointer; color: var(--muted); font-size: 14px; padding: 6px 0; }
+.chips { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.chip { padding: 6px 12px; border-radius: 99px; border: 1px solid var(--line); background: var(--panel2); font-size: 13px; cursor: pointer; }
+.chip.on { border-color: var(--accent); color: var(--accent); }
+
+.livebar { position: sticky; top: 0; z-index: 5; background: rgba(15,17,21,.92); backdrop-filter: blur(8px);
+  display: flex; align-items: center; gap: 10px; padding: 10px 0; margin-bottom: 8px; border-bottom: 1px solid var(--line); }
+.livebar .topic { flex: 1; min-width: 0; padding: 0; }
+.livebar .topic b { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 15px; }
+.livebar .topic span { font-size: 12px; color: var(--muted); }
+.pill { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 700; padding: 6px 10px; border-radius: 99px; background: var(--panel2); border: 1px solid var(--line); cursor: pointer; }
+
+.cb { position: relative; display: block; width: 100%; text-align: left; background: var(--panel2); border: 1px solid var(--line);
+  border-radius: 14px; padding: 14px 14px 14px; margin-bottom: 10px; cursor: pointer; transition: border-color .15s, transform .05s; }
+.cb:active { transform: scale(0.99); }
+.cb:hover { border-color: #3a4150; }
+.cb .kind { font-size: 11px; font-weight: 700; text-transform: uppercase; color: var(--accent2); margin-bottom: 4px; }
+.cb .text { font-size: 19px; line-height: 1.35; }
+.cb .tap { position: absolute; top: 12px; right: 12px; font-size: 12px; color: var(--muted); }
+.cb.copied { border-color: var(--good); }
+.cb.copied .tap { color: var(--good); font-weight: 700; }
+.cb.small .text { font-size: 15px; }
+.thinking { font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 6px; margin: 0 0 10px; }
+.empty { text-align: center; color: var(--muted); padding: 30px 10px; line-height: 1.5; }
+
+.factbox { border: 1px solid var(--line); border-left: 4px solid var(--accent2); border-radius: 14px; padding: 12px 14px; margin-bottom: 12px; background: var(--panel); }
+.factbox .top { display: flex; justify-content: space-between; align-items: center; }
+.x { background: none; border: 0; color: var(--muted); font-size: 20px; cursor: pointer; line-height: 1; }
+
+.dock { position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; background: rgba(15,17,21,.95); border-top: 1px solid var(--line);
+  padding: 10px 14px calc(10px + env(safe-area-inset-bottom)); }
+.dock .inner { max-width: 1100px; margin: 0 auto; display: flex; gap: 10px; }
+.dock .btn { flex: 1; padding: 14px; font-size: 16px; }
+.live-wrap { padding-bottom: 110px; }
