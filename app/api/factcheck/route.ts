@@ -1,0 +1,95 @@
+import { NextResponse } from "next/server";
+import type Anthropic from "@anthropic-ai/sdk";
+import { SMART_MODEL, checkAccess, clip, errorResponse, getClient, isDemo } from "@/lib/server";
+
+export const maxDuration = 60;
+
+const SYSTEM = `You are a fast, fair fact checker helping a debater during a live debate.
+You get a claim (or a messy speech-to-text snippet containing one). Find the main factual claim, search the web, and judge it.
+Reply in EXACTLY this format, nothing else:
+CLAIM: <the claim in one plain sentence>
+VERDICT: <one of: TRUE, MOSTLY TRUE, MISLEADING, MOSTLY FALSE, FALSE, UNPROVEN, OPINION>
+WHY: <2-3 short sentences a debater can say out loud, with the key number or fact>
+Use OPINION when it is a value judgment, not a checkable fact. Prefer primary and reputable sources. Be neutral on politics and religion.`;
+
+type Source = { title: string; url: string };
+
+function parse(text: string) {
+  const get = (label: string) => {
+    const m = text.match(new RegExp(`${label}:\\s*([\\s\\S]*?)(?=\\n[A-Z]+:|$)`));
+    return m ? m[1].trim() : "";
+  };
+  return { claim: get("CLAIM"), verdict: get("VERDICT").toUpperCase(), why: get("WHY") || text.trim() };
+}
+
+export async function POST(req: Request) {
+  const denied = checkAccess(req);
+  if (denied) return denied;
+  const body = await req.json().catch(() => ({}));
+  const claim = clip(body.claim, 1500);
+  if (!claim) return NextResponse.json({ error: "Type or capture a claim first." }, { status: 400 });
+
+  if (isDemo()) {
+    return NextResponse.json({
+      demo: true,
+      claim: "Example claim from the demo.",
+      verdict: "MISLEADING",
+      why: "This is demo mode, so no real check was done. Add an API key to get real verdicts with sources.",
+      sources: [{ title: "Example source", url: "https://example.com" }],
+    });
+  }
+
+  try {
+    const client = getClient();
+    const messages: Anthropic.Beta.Messages.BetaMessageParam[] = [
+      { role: "user", content: `Fact check this:\n"""${claim}"""` },
+    ];
+    let res: Anthropic.Beta.Messages.BetaMessage | null = null;
+    for (let i = 0; i < 3; i++) {
+      res = await client.beta.messages.create({
+        model: SMART_MODEL,
+        max_tokens: 4000,
+        betas: ["server-side-fallback-2026-07-01"],
+        fallbacks: "default",
+        output_config: { effort: "low" },
+        system: SYSTEM,
+        tools: [{ type: "web_search_20260318", name: "web_search", max_uses: 3 }],
+        messages,
+      });
+      if (res.stop_reason !== "pause_turn") break;
+      messages.push({ role: "assistant", content: res.content });
+    }
+    if (!res || res.stop_reason === "refusal") {
+      return NextResponse.json({ error: "The AI couldn't check that one." }, { status: 422 });
+    }
+
+    let text = "";
+    const sources: Source[] = [];
+    const seen = new Set<string>();
+    const add = (url?: string | null, title?: string | null) => {
+      if (url && !seen.has(url)) {
+        seen.add(url);
+        sources.push({ url, title: title || url });
+      }
+    };
+    for (const block of res.content) {
+      if (block.type === "text") {
+        text += block.text;
+        for (const c of block.citations ?? []) {
+          if (c.type === "web_search_result_location") add(c.url, c.title);
+        }
+      }
+    }
+    // If nothing was cited, fall back to the top search results.
+    if (sources.length === 0) {
+      for (const block of res.content) {
+        if (block.type === "web_search_tool_result" && Array.isArray(block.content)) {
+          for (const r of block.content.slice(0, 3)) add(r.url, r.title);
+        }
+      }
+    }
+    return NextResponse.json({ ...parse(text), sources: sources.slice(0, 4) });
+  } catch (err) {
+    return errorResponse(err);
+  }
+}

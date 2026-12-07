@@ -1,0 +1,65 @@
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
+import { LIVE_MODEL, checkAccess, clip, errorResponse, getClient, isDemo } from "@/lib/server";
+
+const Comebacks = z.object({
+  comebacks: z.array(
+    z.object({
+      kind: z.string().describe("One or two words: e.g. Counter, Question, Evidence, Reframe"),
+      text: z.string(),
+    })
+  ),
+});
+
+const SYSTEM = `You are a sharp debate coach whispering to a debater during a live TikTok debate.
+You get a rolling speech-to-text transcript of the last minute (it may mix both speakers and contain transcription errors).
+Focus on the most recent claim from the OPPONENT and give exactly 3 comebacks the debater can say or paste right now.
+Rules:
+- Each comeback is 1-2 short sentences, spoken style, under 35 words.
+- Make them different: one direct counter-argument, one pointed question that puts the burden back on the opponent, and one that uses a fact, example or reframe.
+- Stay honest: no made-up statistics, no invented quotes. If you cite a fact, keep it general and well-known.
+- Attack the argument, not the person. No slurs or insults about religion, race or identity.
+- If the transcript has no clear claim yet, give 3 strong general points for the debater's side.`;
+
+export async function POST(req: Request) {
+  const denied = checkAccess(req);
+  if (denied) return denied;
+  const body = await req.json().catch(() => ({}));
+  const transcript = clip(body.transcript, 3000);
+  const topic = clip(body.topic, 300);
+  const side = clip(body.side, 300);
+  if (!transcript) return NextResponse.json({ error: "Nothing heard yet." }, { status: 400 });
+
+  if (isDemo()) {
+    return NextResponse.json({
+      demo: true,
+      comebacks: [
+        { kind: "Counter", text: "That's one example, not a pattern. Show me the numbers across the whole country, not one story." },
+        { kind: "Question", text: "Okay, so what's your source for that? Name it, and I'll respond to it directly." },
+        { kind: "Reframe", text: "Even if that were true, it doesn't prove your main point. It just changes the subject." },
+      ],
+    });
+  }
+
+  try {
+    const res = await getClient().messages.parse({
+      model: LIVE_MODEL,
+      max_tokens: 2000,
+      output_config: { effort: "low", format: zodOutputFormat(Comebacks) },
+      system: SYSTEM,
+      messages: [
+        {
+          role: "user",
+          content: `Debate topic: ${topic || "(not given)"}\nMy side: ${side || "(not given)"}\n\nLatest transcript:\n"""${transcript}"""`,
+        },
+      ],
+    });
+    if (res.stop_reason === "refusal" || !res.parsed_output) {
+      return NextResponse.json({ error: "The AI couldn't answer that one. Try again." }, { status: 422 });
+    }
+    return NextResponse.json({ comebacks: res.parsed_output.comebacks.slice(0, 3) });
+  } catch (err) {
+    return errorResponse(err);
+  }
+}
