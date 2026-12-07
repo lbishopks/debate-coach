@@ -43,12 +43,12 @@ export class DeepgramListener {
 
   constructor(private h: Handlers) {}
 
-  async start() {
+  async start(ctx: AudioContext) {
     this.wanted = true;
     this.stream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: false, noiseSuppression: true, autoGainControl: true },
     });
-    this.ctx = new AudioContext();
+    this.ctx = ctx;
     await this.ctx.resume();
     const url = URL.createObjectURL(new Blob([WORKLET], { type: "application/javascript" }));
     await this.ctx.audioWorklet.addModule(url);

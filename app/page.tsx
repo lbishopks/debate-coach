@@ -259,19 +259,36 @@ export default function Home() {
 
   const startListening = async () => {
     if (wantRef.current) return;
+    const fetchToken = async (): Promise<string | null> => {
+      try {
+        const r = await fetch("/api/stt-token", { method: "POST", headers: { "x-access-code": code } });
+        const d = await r.json();
+        return d.token ?? null;
+      } catch {
+        return null;
+      }
+    };
+    // Create the audio context right away, while we still have the tap (iPhone needs this).
+    const audioCtx = dgAvailable ? new AudioContext() : null;
+    audioCtx?.resume().catch(() => {});
+    // If Deepgram is set up but not working, fall back to the browser's own listening.
+    let firstToken: string | null = null;
     if (dgAvailable) {
+      firstToken = await fetchToken();
+      if (!firstToken) {
+        setDgAvailable(false);
+        audioCtx?.close().catch(() => {});
+      }
+    }
+    if (dgAvailable && firstToken) {
       wantRef.current = true;
       lastSentRef.current = Date.now();
       setLiveErr("");
       const dg = new DeepgramListener({
         getToken: async () => {
-          try {
-            const r = await fetch("/api/stt-token", { method: "POST", headers: { "x-access-code": code } });
-            const d = await r.json();
-            return d.token ?? null;
-          } catch {
-            return null;
-          }
+          const t = firstToken ?? (await fetchToken());
+          firstToken = null;
+          return t;
         },
         onSegments: (segs: Segment[]) => {
           const t = Date.now();
@@ -282,7 +299,7 @@ export default function Home() {
       });
       dgRef.current = dg;
       try {
-        await dg.start();
+        await dg.start(audioCtx!);
         setListening(true);
         keepAwake();
       } catch {
