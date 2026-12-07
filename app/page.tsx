@@ -1,10 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { DeepgramListener, type Segment } from "@/lib/deepgram";
 
 type Comeback = { kind: string; text: string };
 type Batch = { id: number; items: Comeback[] };
-type Line = { t: number; text: string };
+type Line = { t: number; text: string; speaker?: number };
 type Fact = { claim: string; verdict: string; why: string; sources: { title: string; url: string }[] };
 type Screen = "setup" | "live" | "prep" | "fact";
 
@@ -149,6 +150,10 @@ export default function Home() {
   const [liveBusy, setLiveBusy] = useState(false);
   const [liveErr, setLiveErr] = useState("");
   const [typed, setTyped] = useState("");
+  const [dgAvailable, setDgAvailable] = useState(false);
+  const [me, setMe] = useState<number | null>(null);
+  const meRef = useRef<number | null>(null);
+  const dgRef = useRef<DeepgramListener | null>(null);
   const recRef = useRef<Recognizer>(null);
   const wantRef = useRef(false);
   const linesRef = useRef<Line[]>([]);
@@ -159,7 +164,29 @@ export default function Home() {
 
   useEffect(() => {
     const w = window as unknown as Record<string, unknown>;
-    setSupported(Boolean(w.SpeechRecognition || w.webkitSpeechRecognition));
+    const browserOk = Boolean(w.SpeechRecognition || w.webkitSpeechRecognition);
+    setSupported(browserOk);
+    fetch("/api/stt-token")
+      .then((r) => r.json())
+      .then((d) => {
+        if (d.available && navigator.mediaDevices && "AudioWorkletNode" in window) {
+          setDgAvailable(true);
+          setSupported(true);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    meRef.current = me;
+  }, [me]);
+
+  /** Name for a speaker number, given who "me" is. */
+  const label = useCallback((sp: number | undefined, mine: number | null) => {
+    if (sp === undefined) return "";
+    if (mine === null) return `SPEAKER ${sp + 1}`;
+    if (sp === mine) return "ME";
+    return `OPPONENT ${sp + 1}`;
   }, []);
 
   useEffect(() => {
@@ -167,10 +194,25 @@ export default function Home() {
     scrollRef.current?.scrollTo({ top: 1e9 });
   }, [lines, interim]);
 
-  const recentText = useCallback((ms = WINDOW_MS) => {
-    const cutoff = Date.now() - ms;
-    return linesRef.current.filter((l) => l.t >= cutoff).map((l) => l.text).join(" ");
-  }, []);
+  // Recent speech as text. With speaker labels: one "NAME: words" line per turn.
+  const recentText = useCallback(
+    (ms = WINDOW_MS, opponentsOnly = false) => {
+      const cutoff = Date.now() - ms;
+      let recent = linesRef.current.filter((l) => l.t >= cutoff);
+      const mine = meRef.current;
+      if (opponentsOnly && mine !== null) recent = recent.filter((l) => l.speaker !== mine);
+      if (!recent.some((l) => l.speaker !== undefined)) return recent.map((l) => l.text).join(" ");
+      const out: string[] = [];
+      let prev: number | undefined = -1;
+      for (const l of recent) {
+        if (l.speaker === prev) out[out.length - 1] += " " + l.text;
+        else out.push(`${label(l.speaker, mine)}: ${l.text}`);
+        prev = l.speaker;
+      }
+      return out.join("\n");
+    },
+    [label]
+  );
 
   const getComebacks = useCallback(
     async (transcript: string) => {
@@ -196,7 +238,9 @@ export default function Home() {
   useEffect(() => {
     if (!listening) return;
     const id = setInterval(() => {
-      const newest = linesRef.current.at(-1)?.t ?? 0;
+      const mine = meRef.current;
+      const others = mine === null ? linesRef.current : linesRef.current.filter((l) => l.speaker !== mine);
+      const newest = others.at(-1)?.t ?? 0;
       if (newest > lastSentRef.current) {
         lastSentRef.current = newest;
         getComebacks(recentText());
@@ -205,10 +249,52 @@ export default function Home() {
     return () => clearInterval(id);
   }, [listening, every, getComebacks, recentText]);
 
+  const keepAwake = async () => {
+    try {
+      wakeRef.current = await navigator.wakeLock?.request("screen");
+    } catch {
+      /* keep-awake not available */
+    }
+  };
+
   const startListening = async () => {
+    if (wantRef.current) return;
+    if (dgAvailable) {
+      wantRef.current = true;
+      lastSentRef.current = Date.now();
+      setLiveErr("");
+      const dg = new DeepgramListener({
+        getToken: async () => {
+          try {
+            const r = await fetch("/api/stt-token", { method: "POST", headers: { "x-access-code": code } });
+            const d = await r.json();
+            return d.token ?? null;
+          } catch {
+            return null;
+          }
+        },
+        onSegments: (segs: Segment[]) => {
+          const t = Date.now();
+          setLines((l) => [...l, ...segs.map((sg) => ({ t, text: sg.text, speaker: sg.speaker }))].slice(-300));
+        },
+        onInterim: setInterim,
+        onError: (msg) => setLiveErr(msg),
+      });
+      dgRef.current = dg;
+      try {
+        await dg.start();
+        setListening(true);
+        keepAwake();
+      } catch {
+        wantRef.current = false;
+        dg.stop();
+        setLiveErr("Microphone blocked. Allow mic access for this site in your browser settings, then tap Resume.");
+      }
+      return;
+    }
     const w = window as unknown as Record<string, new () => Recognizer>;
     const SR = w.SpeechRecognition || w.webkitSpeechRecognition;
-    if (!SR || wantRef.current) return;
+    if (!SR) return;
     const rec = new SR();
     rec.continuous = true;
     rec.interimResults = true;
@@ -247,16 +333,15 @@ export default function Home() {
     setLiveErr("");
     rec.start();
     setListening(true);
-    try {
-      wakeRef.current = await navigator.wakeLock?.request("screen");
-    } catch {
-      /* keep-awake not available */
-    }
+    keepAwake();
   };
 
   const stopListening = () => {
     wantRef.current = false;
     recRef.current?.stop();
+    recRef.current = null;
+    dgRef.current?.stop();
+    dgRef.current = null;
     setListening(false);
     setInterim("");
     wakeRef.current?.release().catch(() => {});
@@ -303,7 +388,9 @@ export default function Home() {
 
   // Checks the last ~30 seconds of what it heard, and shows the answer right on the live screen.
   const factFromLive = () => {
-    const text = recentText(30_000) || linesRef.current.slice(-3).map((l) => l.text).join(" ");
+    const text =
+      recentText(30_000, true) ||
+      linesRef.current.filter((l) => meRef.current === null || l.speaker !== meRef.current).slice(-3).map((l) => l.text).join(" ");
     if (!text) {
       setFactErr("Nothing heard yet to check.");
       return;
@@ -334,6 +421,38 @@ export default function Home() {
   };
 
   const [editing, setEditing] = useState(false);
+
+  // Speakers heard so far (Deepgram mode), with the last thing each one said.
+  const speakers: { sp: number; last: string }[] = [];
+  for (const l of lines) {
+    if (l.speaker === undefined) continue;
+    const found = speakers.find((x) => x.sp === l.speaker);
+    if (found) found.last = l.text;
+    else speakers.push({ sp: l.speaker, last: l.text });
+  }
+  speakers.sort((a, b) => a.sp - b.sp);
+
+  // Transcript turns for display.
+  const turns: { sp?: number; text: string }[] = [];
+  for (const l of lines.slice(-60)) {
+    const prev = turns.at(-1);
+    if (prev && prev.sp === l.speaker) prev.text += " " + l.text;
+    else turns.push({ sp: l.speaker, text: l.text });
+  }
+
+  const whoCard = dgAvailable && speakers.length > 0 && me === null && (
+    <div className="factbox" style={{ borderLeftColor: "var(--accent)" }}>
+      <h2 style={{ margin: "0 0 4px" }}>Which one is you?</h2>
+      <p className="hint" style={{ marginTop: 0 }}>Tap your voice once. Then comebacks only answer the other side.</p>
+      {speakers.map((x) => (
+        <button key={x.sp} className="cb small" onClick={() => setMe(x.sp)}>
+          <span className="tap">That&apos;s me</span>
+          <div className="kind">Speaker {x.sp + 1}</div>
+          <div className="text">“{x.last.length > 90 ? "…" + x.last.slice(-90) : x.last}”</div>
+        </button>
+      ))}
+    </div>
+  );
   const latest = batches[0];
   const earlier = batches.slice(1);
   const demoBadge = demo && <span className="badge">Demo: sample answers</span>;
@@ -522,6 +641,7 @@ export default function Home() {
             </div>
           )}
 
+          {whoCard}
           {liveBusy && <p className="thinking"><span className="dot live" /> Getting fresh comebacks…</p>}
           {liveErr && <p className="error">{liveErr}</p>}
 
@@ -546,9 +666,25 @@ export default function Home() {
 
         <div>
           <div className="card">
-            <h2>What it hears</h2>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
+              <h2>What it hears</h2>
+              {me !== null && (
+                <button className="link" onClick={() => setMe(null)}>You = Speaker {me + 1} · change</button>
+              )}
+            </div>
             <div className="transcript" ref={scrollRef}>
-              {lines.slice(-30).map((l) => l.text).join(" ")}{" "}
+              {turns.map((tn, i) =>
+                tn.sp === undefined ? (
+                  <span key={i}>{tn.text} </span>
+                ) : (
+                  <div key={i} style={{ marginBottom: 4 }}>
+                    <b style={{ color: tn.sp === me ? "var(--accent2)" : "var(--accent)" }}>
+                      {me === null ? `Speaker ${tn.sp + 1}` : tn.sp === me ? "You" : `Opponent ${tn.sp + 1}`}:
+                    </b>{" "}
+                    {tn.text}
+                  </div>
+                )
+              )}{" "}
               <span className="interim">{interim}</span>
               {lines.length === 0 && !interim && "Nothing yet."}
             </div>
