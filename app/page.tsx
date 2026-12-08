@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { SignInButton, SignUpButton, UserButton, useAuth, useClerk } from "@clerk/nextjs";
 import Link from "next/link";
-import { CopyCard, FactResult, Rich, Sheet, copyText, plain, type Fact } from "@/components/Cards";
+import { CopyCard, FactResult, Rich, ScorecardView, type ScorecardData, Sheet, copyText, plain, type Fact } from "@/components/Cards";
 import { FeedbackProvider, Vote } from "@/components/Feedback";
 import { type Pin, PinButton, PinProvider, PinnedStrip } from "@/components/Pins";
 import { DeepgramListener, type Segment } from "@/lib/deepgram";
@@ -14,6 +14,7 @@ type Comeback = { kind: string; text: string };
 type Fallacy = { name: string; counter: string };
 type Contradiction = { then: string; now: string; callout: string };
 type Coach = { kill_shot?: string; fallacy?: Fallacy | null; contradiction?: Contradiction | null; gotchas?: string[]; winning?: number; push?: string };
+type PlayItem = { they_say: string; answer: string; keys: string[] };
 type Batch = { id: number; items: Comeback[]; claim?: string } & Coach;
 type Line = { t: number; text: string; speaker?: number };
 
@@ -178,7 +179,10 @@ export default function Home() {
   const [lines, setLines] = useState<Line[]>([]);
   const [interim, setInterim] = useState("");
   const [batches, setBatches] = useState<Batch[]>([]);
-  const claimsRef = useRef<string[]>([]); // the opponent's claims so far this debate (for the contradiction catcher)
+  const claimsRef = useRef<string[]>([]);
+  // Opponent playbook: their usual arguments with ready answers, loaded once per topic (shared cache).
+  const [playbook, setPlaybook] = useState<{ key: string; items: PlayItem[] } | null>(null);
+  const playCacheRef = useRef(new Map<string, PlayItem[]>()); // the opponent's claims so far this debate (for the contradiction catcher)
   const [liveBusy, setLiveBusy] = useState(false);
   const [liveErr, setLiveErr] = useState("");
   const [points, setPoints] = useState<string[]>([]);
@@ -614,9 +618,33 @@ export default function Home() {
     window.scrollTo({ top: 0 });
   };
 
+  // ----- Post-debate scorecard -----
+  const [score, setScore] = useState<{ topic: string; card?: ScorecardData; err?: string } | null>(null);
+  const scoreDebate = (d: Debate) => {
+    if (!me || me.limits.live <= 0 || d.lines.length < 6) return;
+    let prev: number | undefined | null = null;
+    const out: string[] = [];
+    for (const l of d.lines) {
+      if (l.speaker !== undefined && l.speaker === prev) out[out.length - 1] += " " + l.text;
+      else out.push(l.speaker === undefined ? l.text : `${label(l.speaker, d.me)}: ${l.text}`);
+      prev = l.speaker;
+    }
+    const transcript = out.join("\n");
+    if (transcript.split(/\s+/).length < 40) return;
+    setScore({ topic: d.topic });
+    api<{ card: ScorecardData }>("/api/scorecard", { transcript, topic: d.topic, side: d.side })
+      .then((r) => {
+        setScore({ topic: d.topic, card: r.card });
+        d.scorecard = r.card;
+        saveDebate(d, true);
+      })
+      .catch((e) => setScore({ topic: d.topic, err: (e as Error).message }));
+  };
+
   const endDebate = () => {
     stopListening();
     saveHistory(true);
+    if (debateRef.current) scoreDebate(debateRef.current);
     debateRef.current = null;
     setScreen("setup");
   };
@@ -907,6 +935,42 @@ export default function Home() {
       ))}
     </div>
   );
+  // Load the playbook when the debate starts or the topic changes (cached per topic and side).
+  useEffect(() => {
+    if (screen !== "live" || !topic.trim() || !me || me.limits.live <= 0) return;
+    const key = `${norm(topic)}|${norm(side)}`;
+    if (playbook?.key === key) return;
+    const have = playCacheRef.current.get(key);
+    if (have) return void setPlaybook({ key, items: have });
+    const id = setTimeout(() => {
+      api<{ items: PlayItem[] }>("/api/playbook", { topic, side })
+        .then((r) => {
+          playCacheRef.current.set(key, r.items);
+          setPlaybook({ key, items: r.items });
+        })
+        .catch(() => {}); // optional: the rest of the screen works without it
+    }, 800);
+    return () => clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [screen, topic, side, me?.limits.live]);
+  const playbookNow = playbook && playbook.key === `${norm(topic)}|${norm(side)}` ? playbook.items : [];
+  // Instant answer: if the opponent's last ~20 seconds match a playbook argument, show its answer right away.
+  const ready = (() => {
+    if (!playbookNow.length) return null;
+    const words = new Set(norm(recentText(20_000, true)).split(/\s+/).filter(Boolean));
+    if (!words.size) return null;
+    let best: PlayItem | null = null;
+    let bestHits = 1;
+    for (const it of playbookNow) {
+      const hits = it.keys.filter((k) => words.has(k)).length;
+      if (hits > bestHits) {
+        best = it;
+        bestHits = hits;
+      }
+    }
+    return best;
+  })();
+
   const latest = batches[0];
   const earlier = batches.slice(1);
   const demoBadge = demo && <span className="badge">Demo: sample answers</span>;
@@ -1170,6 +1234,17 @@ export default function Home() {
         <p className="sub">Set this once. Then tap Go live and put this device next to your phone.</p>
         {usageLine}
         {meErr && <p className="error">{meErr}</p>}
+        {score && (
+          <div className="card score-card">
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
+              <h2>Your last debate{score.topic ? `: ${score.topic}` : ""}</h2>
+              <button className="x" onClick={() => setScore(null)} title="Close">×</button>
+            </div>
+            {!score.card && !score.err && <p className="thinking"><span className="dot live" /> Scoring your debate…</p>}
+            {score.err && <p className="hint">No scorecard this time: {score.err}</p>}
+            {score.card && <ScorecardView card={score.card} />}
+          </div>
+        )}
         {showDemoTip && (
           <Link className="demo-tip" href="/demo">
             ▶ New here? Watch a 30-second demo
@@ -1560,6 +1635,12 @@ export default function Home() {
               </ol>
             </div>
           )}
+          {ready && (
+            <div className="ready">
+              <div className="ready-head">📖 Ready answer · they&apos;re saying “{ready.they_say}”</div>
+              <CopyCard text={ready.answer} small label="Playbook" />
+            </div>
+          )}
           {latest ? (
             <div className="quick">
               {typeof latest.winning === "number" && (
@@ -1611,6 +1692,17 @@ export default function Home() {
             </div>
           )}
 
+          {playbookNow.length > 0 && (
+            <details className="more playbook">
+              <summary>📖 Their usual arguments ({playbookNow.length})</summary>
+              {playbookNow.map((it, i) => (
+                <div key={i}>
+                  <p className="hint" style={{ margin: "10px 0 6px" }}>They say: {it.they_say}</p>
+                  <CopyCard text={it.answer} small label="Playbook" />
+                </div>
+              ))}
+            </details>
+          )}
           {earlier.length > 0 && (
             <details className="more earlier">
               <summary>Earlier comebacks ({earlier.length * 3})</summary>
