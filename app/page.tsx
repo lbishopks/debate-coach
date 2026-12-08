@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { SignInButton, SignUpButton, UserButton, useAuth, useClerk } from "@clerk/nextjs";
 import Link from "next/link";
-import { CopyCard, FactResult, Rich, Sheet, type Fact } from "@/components/Cards";
+import { CopyCard, FactResult, Rich, Sheet, copyText, plain, type Fact } from "@/components/Cards";
 import { FeedbackProvider, Vote } from "@/components/Feedback";
 import { type Pin, PinButton, PinProvider, PinnedStrip } from "@/components/Pins";
 import { DeepgramListener, type Segment } from "@/lib/deepgram";
@@ -98,6 +98,10 @@ export default function Home() {
   const [topic, setTopic] = useSaved("dc.topic", "");
   const [side, setSide] = useSaved("dc.side", "");
   const [every, setEvery] = useSaved("dc.every", "15");
+  // "ask": it listens for context and answers what the user asks or types (default).
+  // "auto": it also sends comebacks and talking points on its own as they talk.
+  const [mode, setMode] = useSaved("dc.mode", "ask");
+  const auto = mode === "auto";
   const [demo, setDemo] = useState(false);
   const [prefsRaw, setPrefsRaw] = useSaved("dc.prefs", "");
   const prefs: Prefs = (() => {
@@ -415,23 +419,23 @@ export default function Home() {
 
   // Answer as soon as the other side pauses (about 1 second of quiet), not only on the timer.
   useEffect(() => {
-    if (!listening) return;
+    if (!listening || !auto) return;
     const last = lines.at(-1);
     if (!last || (meRef.current !== null && last.speaker === meRef.current)) return;
     const gap = Math.max(1200, MIN_GAP_MS - (Date.now() - lastCallRef.current));
     const id = setTimeout(sendFresh, gap);
     return () => clearTimeout(id);
-  }, [lines, listening, sendFresh]);
+  }, [lines, listening, auto, sendFresh]);
 
   // Safety net: every N seconds, send anything new that hasn't been answered yet.
   useEffect(() => {
-    if (!listening) return;
+    if (!listening || !auto) return;
     const id = setInterval(sendFresh, Math.max(5, Number(every) || 15) * 1000);
     return () => {
       clearInterval(id);
       clearTimeout(laterRef.current);
     };
-  }, [listening, every, sendFresh]);
+  }, [listening, every, auto, sendFresh]);
 
   // While listening, use one minute of live time each minute. Stops when time runs out.
   const stopListeningRef = useRef<() => void>(() => {});
@@ -575,7 +579,7 @@ export default function Home() {
 
   // Fresh talking points when the debate starts and whenever the topic changes.
   useEffect(() => {
-    if (screen !== "live") return;
+    if (screen !== "live" || !auto) return;
     if (skipWarmupRef.current) {
       skipWarmupRef.current = false;
       return;
@@ -583,7 +587,7 @@ export default function Home() {
     const id = setTimeout(() => getComebacks(recentText(), true), 1200);
     return () => clearTimeout(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [screen, topic]);
+  }, [screen, topic, auto]);
 
   const goLive = () => {
     if (me && me.limits.live <= 0) return showPlans("Live comebacks are on Mid and Premium. Pick a plan to go live.");
@@ -693,6 +697,65 @@ export default function Home() {
       refreshMe();
     }
   };
+
+  // ----- Quick question (live screen) -----
+  type AskKind = "question" | "argument";
+  type AskAnswer = { id: number; kind: AskKind; question: string; answer: string; points: string[]; date: string; sources: { title: string; url: string; age?: string }[]; demo?: boolean };
+  const [ask, setAsk] = useState("");
+  const [askBusy, setAskBusy] = useState<AskKind | "">("");
+  const [askLog, setAskLog] = useState<AskAnswer[]>([]); // newest first
+  const [askOpen, setAskOpen] = useState(false); // the pop-up (Auto mode)
+  const [askErr, setAskErr] = useState("");
+  const [askCopied, setAskCopied] = useState(0);
+  const askRes = askLog[0] ?? null;
+  const askNow = async (kind: AskKind = "question") => {
+    const q = ask.trim();
+    if (!q || askBusy) return;
+    setAskBusy(kind);
+    setAskErr("");
+    setAskOpen(true);
+    try {
+      const data = await api<AskAnswer>("/api/ask", { question: q, kind, topic, side, prefs, heard: recentText(60_000) });
+      setDemo(Boolean(data.demo));
+      setAskLog((l) => [{ ...data, kind, question: q, id: Date.now() }, ...l].slice(0, 20));
+      // Saved with this debate, so it shows up in history (and search).
+      const d = debateRef.current;
+      if (d) {
+        (d.asks ??= []).push({ t: Date.now(), kind, question: q, answer: data.answer, points: data.points, date: data.date || undefined, sources: data.sources.map(({ title, url }) => ({ title, url })) });
+        saveHistory();
+      }
+      setAsk("");
+    } catch (e) {
+      setAskErr((e as Error).message);
+    } finally {
+      setAskBusy("");
+    }
+  };
+  const copyAsk = async (a: AskAnswer) => {
+    await copyText([plain(a.answer), ...a.points.map((p) => "- " + plain(p))].join("\n"));
+    setAskCopied(a.id);
+    setTimeout(() => setAskCopied(0), 1500);
+  };
+  const askCard = (a: AskAnswer, small = false) => (
+    <button key={a.id} className={`ask-body ${small ? "small" : ""}`} onClick={() => copyAsk(a)} title="Tap to copy">
+      <span className="tap">{askCopied === a.id ? "Copied ✓" : "Tap to copy"}</span>
+      <div className="ask-q">{a.kind === "argument" ? "💪 Your argument, stronger" : "❓"} {a.kind === "argument" ? "" : a.question}</div>
+      <div className="ask-answer"><Rich text={a.answer} /></div>
+      {a.points.length > 0 && (
+        <ul>{a.points.map((p, i) => <li key={i} className={/^watch out/i.test(plain(p)) ? "watch" : ""}><Rich text={p} /></li>)}</ul>
+      )}
+      {(a.date || a.sources.length > 0) && (
+        <div className="ask-meta">
+          {a.date && <span className="badge">{a.date}</span>}
+          {a.sources.map((s, i) => (
+            <a key={i} href={s.url} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>
+              {(() => { try { return new URL(s.url).hostname.replace(/^www\./, ""); } catch { return "source"; } })()}
+            </a>
+          ))}
+        </div>
+      )}
+    </button>
+  );
 
   // ----- Say the claim out loud (Fact check screen) -----
   const [dictating, setDictating] = useState(false);
@@ -1334,6 +1397,11 @@ export default function Home() {
             : "Mic is off. Tap Start listening to turn it on."}
         </div>
       )}
+      <div className="mode-switch" role="group" aria-label="How it helps">
+        <button className={!auto ? "on" : ""} onClick={() => setMode("ask")}>🙋 I ask</button>
+        <button className={auto ? "on" : ""} onClick={() => setMode("auto")}>⚡ Auto comebacks</button>
+        <span className="hint">{auto ? "Sends comebacks on its own as they talk." : "Listens for context. Answers when you ask."}</span>
+      </div>
       <div className="topic-strip">
         {quickTopic === null ? (
           <button className="chip type-chip" onClick={() => setQuickTopic("")}>✎ New topic</button>
@@ -1378,6 +1446,8 @@ export default function Home() {
           <ul>
             <li><b>Stop listening</b> (top right) turns the mic off. Tap again to turn it on.</li>
             <li><b>Tap a comeback</b> to copy it.</li>
+            <li><b>Type at the bottom:</b> ❓ Ask for a quick answer, or 💪 Stronger to sharpen your own argument.</li>
+            <li><b>⚡ Auto comebacks</b> (top) makes it suggest comebacks on its own.</li>
             <li><b>Subject changed?</b> Tap <b>🔄 New subject</b> at the bottom. It finds the new subject from what was just said.</li>
           </ul>
           <button className="btn small" onClick={() => { setShowHowTo(false); localStorage.setItem("dc.howto", "1"); }}>Got it</button>
@@ -1423,6 +1493,25 @@ export default function Home() {
           )}
 
           {whoCard}
+          {!auto && (
+            <div className="ask-list">
+              {askBusy && <p className="thinking"><span className="dot live" /> {askBusy === "argument" ? "Making your argument stronger…" : "Finding a quick answer…"}</p>}
+              {askErr && <div className="error">{askErr}</div>}
+              {askLog.length === 0 && !askBusy && (
+                <div className="empty">
+                  {listening ? "Listening for context." : "Mic is off."} Type a question or your argument at the bottom.
+                  <br />❓ <b>Ask</b> gets a quick answer. 💪 <b>Stronger</b> sharpens your argument and checks it.
+                </div>
+              )}
+              {askLog[0] && <div className="ask-main">{askCard(askLog[0])}</div>}
+              {askLog.length > 1 && (
+                <details className="more earlier">
+                  <summary>Earlier answers ({askLog.length - 1})</summary>
+                  {askLog.slice(1).map((a) => <div key={a.id} className="ask-old">{askCard(a, true)}</div>)}
+                </details>
+              )}
+            </div>
+          )}
           {liveBusy && <p className="thinking"><span className="dot live" /> Getting fresh comebacks…</p>}
           {liveErr && <p className="error">{liveErr}</p>}
           {liveErr && /live hours|fair-use|paid plans/.test(liveErr) && me?.plan !== "premium" && upgradeBtn}
@@ -1458,7 +1547,7 @@ export default function Home() {
               )}
               {latest.items.map((c, i) => <CopyCard key={`${latest.id}-${i}`} kind={c.kind} text={c.text} best={i === 0} alt={i > 0} />)}
             </div>
-          ) : (
+          ) : !auto ? null : (
             <div className="empty">
               {listening
                 ? `Listening… Your first comebacks show up within ${every} seconds of them talking.`
@@ -1531,6 +1620,24 @@ export default function Home() {
       </div>
 
       <div className="dock">
+        {auto && askOpen && (askRes || askBusy || askErr) && (
+          <div className="ask-panel" role="dialog" aria-label="Answer">
+            <div className="ask-head">
+              <span className="ask-q">{askBusy ? "Looking it up…" : "Your answer"}</span>
+              <button className="x" onClick={() => { setAskOpen(false); setAskErr(""); }} title="Close">×</button>
+            </div>
+            {askErr && <div className="error">{askErr}</div>}
+            {askBusy && <div className="ask-loading"><span className="dot live" /> Finding a quick answer…</div>}
+            {!askBusy && askRes && askCard(askRes)}
+          </div>
+        )}
+        <form className="ask-bar" onSubmit={(e) => { e.preventDefault(); askNow("question"); }}>
+          <input value={ask} onChange={(e) => setAsk(e.target.value)} placeholder="Ask, or type your argument…" enterKeyHint="search" maxLength={600} />
+          <button className="btn small primary" disabled={!!askBusy || !ask.trim()}>{askBusy === "question" ? "…" : "❓ Ask"}</button>
+          <button type="button" className="btn small teal" disabled={!!askBusy || !ask.trim()} onClick={() => askNow("argument")} title="Make my argument stronger">
+            {askBusy === "argument" ? "…" : "💪 Stronger"}
+          </button>
+        </form>
         <div className="inner">
           <button className="btn subject-btn" onClick={newSubjectNow} disabled={newSubjectWait === "find"}>
             {newSubjectWait === "find" ? "🔄 Finding it…" : newSubjectWait === "wait" ? "👂 Listening for it…" : "🔄 New subject"}
