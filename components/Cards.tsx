@@ -44,7 +44,7 @@ export async function copyText(text: string) {
 }
 
 /** A comeback card: tap anywhere on it to copy. */
-export function CopyCard({ kind, text, small, best, alt, forceCopied, fb = "comeback", label, badge }: { kind?: string; text: string; small?: boolean; best?: boolean; alt?: boolean; forceCopied?: boolean; fb?: FbKind; label?: string; badge?: string }) {
+export function CopyCard({ kind, text, small, best, alt, forceCopied, fb = "comeback", label, badge, onUse }: { kind?: string; text: string; small?: boolean; best?: boolean; alt?: boolean; forceCopied?: boolean; fb?: FbKind; label?: string; badge?: string; onUse?: (text: string) => void }) {
   const [done, setDone] = useState(false);
   const copied = done || forceCopied;
   const voting = useFeedbackOn();
@@ -59,9 +59,10 @@ export function CopyCard({ kind, text, small, best, alt, forceCopied, fb = "come
         setDone(true);
         setTimeout(() => setDone(false), 1500);
         send({ kind: fb, vote: "copy", text: plain(text), label: label ?? kind });
+        onUse?.(text);
       }}
     >
-      <span className="tap">{copied ? "Copied ✓" : "Tap to copy"}</span>
+      <span className="tap">{copied ? (onUse ? "Used ✓ copied" : "Copied ✓") : onUse ? "Tap to use" : "Tap to copy"}</span>
       {best && <span className="best-badge">{badge ?? "★ BEST"}</span>}
       {kind && <div className="kind">{alt ? `Backup · ${kind}` : kind}</div>}
       <div className="text"><Rich text={text} /></div>

@@ -447,3 +447,18 @@ textarea.beliefs { min-height: 70px; }
 .cl-past span { display: block; font-size: 12px; color: var(--muted); margin-top: 2px; }
 @media (max-width: 420px) { .cl-quick button { font-size: 12.5px; padding: 11px 2px; } .cl-kill { font-size: 16px; } }
 .cl-msg.ai > .verdict, .cl-msg.ai .fact-key { margin-top: 2px; }
+
+/* After the user uses a suggested answer: "What did they say back?" */
+.cl-msg.you.used { background: rgba(37,208,196,.16); color: var(--text, #e8ebf0); border: 1px solid rgba(37,208,196,.55); font-size: 15px; font-weight: 500; }
+.cl-msg.you.used .who { display: block; font-size: 11px; font-weight: 800; color: var(--accent2); text-transform: uppercase; letter-spacing: .04em; margin-bottom: 3px; }
+.followup { border: 2px solid var(--accent); background: rgba(124,92,255,.10); border-radius: 14px; padding: 10px 12px; margin-bottom: 10px; animation: fadein .25s ease; }
+.followup-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 16px; margin-bottom: 8px; }
+.followup-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.followup-btns .btn, .followup-rec .btn { min-height: 52px; font-size: 17px; font-weight: 800; width: 100%; }
+.followup-type { display: flex; gap: 8px; }
+.followup-type input { flex: 1; min-width: 0; font-size: 16px; }
+.followup-rec .thinking { margin: 0 0 8px; }
+.followup-btns .wide { grid-column: 1 / -1; }
+.followup-pick { display: flex; flex-direction: column; gap: 6px; max-height: 38vh; overflow-y: auto; }
+.followup-arg { text-align: left; background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; font-size: 15px; line-height: 1.35; cursor: pointer; }
+.followup-arg:active { border-color: var(--accent2); }

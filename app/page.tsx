@@ -1622,13 +1622,89 @@ export default function Home() {
     }, 900);
   };
 
+  // ----- Used an answer: ask what they said back, then answer that (keeps the debate going) -----
+  type Used = { t: number; text: string; label: string };
+  const [usedLog, setUsedLog] = useState<Used[]>([]);
+  const [followUp, setFollowUp] = useState<Used | null>(null); // waiting for their reply to this
+  const [replyMode, setReplyMode] = useState<"" | "type" | "rec" | "pick">("");
+  const [picked, setPicked] = useState<PlayItem | null>(null); // their argument picked from the playbook: its ready answer shows at once
+  const [replyText, setReplyText] = useState("");
+  const [replyErr, setReplyErr] = useState("");
+  const recSinceRef = useRef(0);
+  const recWasOnRef = useRef(false);
+  const markUsed = (text: string, label: string) => {
+    const u = { t: Date.now(), text: plain(text), label };
+    setUsedLog((l) => [...l, u].slice(-40));
+    setFollowUp(u);
+    setReplyMode("");
+    setReplyText("");
+    setReplyErr("");
+    setPicked(null);
+    setPanel("");
+    const d = debateRef.current;
+    if (d) {
+      d.lines.push({ t: u.t, text: `[I used ${label}] ${u.text}`, speaker: mine ?? undefined });
+      saveHistory();
+    }
+  };
+  const theirSpeaker = () => {
+    const m = meRef.current;
+    if (m === null) return undefined;
+    return [...linesRef.current].reverse().find((l) => l.speaker !== undefined && l.speaker !== m)?.speaker ?? (m === 0 ? 1 : 0);
+  };
+  /** Answers the opponent's reply to what the user just used. */
+  const answerReply = (reply: string, addLine: boolean) => {
+    const u = followUp;
+    if (!reply.trim() || !u) return;
+    const t = Date.now();
+    if (addLine) setLines((l) => [...l, { t, text: reply.trim(), speaker: theirSpeaker() }].slice(-300));
+    // What was said before they used it (for context), then the exchange itself in order.
+    const m = meRef.current;
+    const before = linesRef.current
+      .filter((l) => l.t >= Math.max(u.t - 90_000, cutRef.current) && l.t < u.t)
+      .map((l) => (l.speaker === undefined ? l.text : `${label(l.speaker, m)}: ${l.text}`))
+      .join("\n");
+    const transcript = `${before ? before + "\n" : ""}ME: ${u.text}\nOPPONENT 1: ${reply.trim()}`;
+    lastSentRef.current = t;
+    lastCallRef.current = t;
+    setFollowUp(null);
+    setReplyMode("");
+    setReplyText("");
+    const go = (n: number) => (busyRef.current && n < 30 ? setTimeout(() => go(n + 1), 500) : getComebacks(transcript));
+    go(0);
+  };
+  const startReplyRec = () => {
+    setReplyErr("");
+    recSinceRef.current = Date.now();
+    recWasOnRef.current = listening;
+    setReplyMode("rec");
+    if (!listening) startListening();
+  };
+  const doneReplyRec = () => {
+    const since = recSinceRef.current;
+    setTimeout(() => {
+      if (!recWasOnRef.current) stopListening();
+      setTimeout(() => {
+        const m = meRef.current;
+        const heard = linesRef.current.filter((l) => l.t >= since - 500 && (m === null || l.speaker !== m)).map((l) => l.text).join(" ");
+        if (!heard.trim()) {
+          setReplyMode("");
+          setReplyErr("Didn't catch anything. Record again, or type it.");
+          return;
+        }
+        answerReply(heard, false);
+      }, 400);
+    }, 900); // let the last words arrive
+  };
+
   // ----- LIVE (chat layout) -----
   type ChatItem =
     | { t: number; type: "heard"; sp?: number; text: string }
     | { t: number; type: "you"; text: string; kind: AskKind }
     | { t: number; type: "answer"; a: AskAnswer }
     | { t: number; type: "coach"; b: Batch }
-    | { t: number; type: "fact"; f: Fact };
+    | { t: number; type: "fact"; f: Fact }
+    | { t: number; type: "used"; u: Used };
   const chat: ChatItem[] = [];
   for (const l of lines.slice(-120)) {
     const prev = chat.at(-1);
@@ -1639,6 +1715,7 @@ export default function Home() {
   for (const a of askLog) chat.push({ t: a.id, type: "answer", a });
   for (const b of batches) chat.push({ t: b.id, type: "coach", b });
   for (const f of factLog) chat.push({ t: f.t, type: "fact", f: f.fact });
+  for (const u of usedLog) chat.push({ t: u.t, type: "used", u });
   chat.sort((x, y) => x.t - y.t);
   const streaming = askBusy && big && big.status !== "done" && big.status !== "error" ? big : null;
   const streamView = streaming ? liveParse(streaming.text) : null;
@@ -1649,31 +1726,31 @@ export default function Home() {
   const coachCard = (b: Batch, newest: boolean) => (
     <div className="cl-coach">
       {b.claim && <div className="cl-claim"><span>They said</span> {b.claim}</div>}
-      {b.kill_shot && <CopyCard kind="Say this now" text={b.kill_shot} best={newest} small={!newest} badge="🎯 KILL SHOT" label="Kill shot" />}
+      {b.kill_shot && <CopyCard kind="Say this now" text={b.kill_shot} best={newest} small={!newest} badge="🎯 KILL SHOT" label="Kill shot" onUse={(t) => markUsed(t, "Kill shot")} />}
       {b.contradiction && (
         <div className="alert contra">
           <div className="alert-head">🔁 They contradicted themselves</div>
           <p className="quote">Before: “{b.contradiction.then}”<br />Now: “{b.contradiction.now}”</p>
-          <CopyCard kind="Call it out" text={b.contradiction.callout} small label="Contradiction" />
+          <CopyCard kind="Call it out" text={b.contradiction.callout} small label="Contradiction" onUse={(t) => markUsed(t, "Contradiction")} />
         </div>
       )}
       {b.fallacy && (
         <div className="alert fallacy">
           <div className="alert-head">⚠️ Fallacy: {b.fallacy.name}</div>
-          <CopyCard kind="Call it out" text={b.fallacy.counter} small label={`Fallacy: ${b.fallacy.name}`} />
+          <CopyCard kind="Call it out" text={b.fallacy.counter} small label={`Fallacy: ${b.fallacy.name}`} onUse={(t) => markUsed(t, "Fallacy call-out")} />
         </div>
       )}
-      {!b.kill_shot && b.items[0] && <CopyCard kind={b.items[0].kind} text={b.items[0].text} best={newest} small={!newest} />}
+      {!b.kill_shot && b.items[0] && <CopyCard kind={b.items[0].kind} text={b.items[0].text} best={newest} small={!newest} onUse={(t) => markUsed(t, "Comeback")} />}
       {!!b.gotchas?.length && (
         <div className="gotchas">
           <div className="gotcha-head">🪤 Corner them</div>
-          {b.gotchas.map((g, i) => <CopyCard key={i} text={g} small label="Gotcha" />)}
+          {b.gotchas.map((g, i) => <CopyCard key={i} text={g} small label="Gotcha" onUse={(t) => markUsed(t, "Gotcha")} />)}
         </div>
       )}
       {b.items.length > (b.kill_shot ? 0 : 1) && (
         <details className="more">
           <summary>More comebacks ({b.items.length - (b.kill_shot ? 0 : 1)})</summary>
-          {b.items.slice(b.kill_shot ? 0 : 1).map((c, i) => <CopyCard key={i} kind={c.kind} text={c.text} small />)}
+          {b.items.slice(b.kill_shot ? 0 : 1).map((c, i) => <CopyCard key={i} kind={c.kind} text={c.text} small onUse={(t) => markUsed(t, "Comeback")} />)}
         </details>
       )}
     </div>
@@ -1738,7 +1815,7 @@ export default function Home() {
           <button className="end-btn" onClick={endDebate} title="End debate">End</button>
         </div>
         {killNow && (
-          <button className="cl-kill" onClick={() => { copyText(plain(killNow)); setKillCopied(Date.now()); setTimeout(() => setKillCopied(0), 1400); }}>
+          <button className="cl-kill" onClick={() => { copyText(plain(killNow)); markUsed(killNow, "Kill shot"); setKillCopied(Date.now()); setTimeout(() => setKillCopied(0), 1400); }}>
             <span>{killCopied ? "Copied ✓" : "🎯"}</span> <Rich text={killNow} />
           </button>
         )}
@@ -1815,7 +1892,7 @@ export default function Home() {
                 {playbookNow.map((it, i) => (
                   <div key={i}>
                     <p className="hint" style={{ margin: "8px 0 4px" }}>They say: {it.they_say}</p>
-                    <CopyCard text={it.answer} small label="Playbook" />
+                    <CopyCard text={it.answer} small label="Playbook" onUse={(t) => markUsed(t, "Playbook")} />
                   </div>
                 ))}
               </div>
@@ -1885,6 +1962,13 @@ export default function Home() {
                 {c.kind === "argument" ? "💪 " : ""}{c.text}
               </div>
             );
+          if (c.type === "used")
+            return (
+              <div key={`u${c.t}`} className="cl-msg you used">
+                <span className="who">✅ You used · {c.u.label}</span>
+                {c.u.text}
+              </div>
+            );
           if (c.type === "answer") return <div key={`a${c.a.id}`} className="cl-msg ai">{askCard(c.a)}</div>;
           if (c.type === "coach") return <div key={`c${c.b.id}`} className="cl-msg ai">{coachCard(c.b, c.b === latest)}</div>;
           return (
@@ -1914,10 +1998,49 @@ export default function Home() {
 
       <footer className="cl-dock">
         {whoCard}
-        {ready && (
+        {followUp && (
+          <div className="followup" role="region" aria-label="What did they say back?">
+            <div className="followup-head">
+              <span>✅ Used it. <b>What did they say back?</b></span>
+              <button className="x" onClick={() => { if (replyMode === "rec" && !recWasOnRef.current) stopListening(); setFollowUp(null); setReplyMode(""); }} title="Skip" aria-label="Skip">×</button>
+            </div>
+            {replyMode === "type" ? (
+              <form className="followup-type" onSubmit={(e) => { e.preventDefault(); answerReply(replyText, true); }}>
+                <input autoFocus value={replyText} onChange={(e) => setReplyText(e.target.value)} placeholder="Type what they said back…" enterKeyHint="send" maxLength={600} />
+                <button className="btn small primary" disabled={!replyText.trim()}>Answer it</button>
+              </form>
+            ) : replyMode === "pick" ? (
+              <div className="followup-pick">
+                {playbookNow.map((it, i) => (
+                  <button key={i} className="followup-arg" onClick={() => { setPicked(it); answerReply(it.they_say, true); }}>“{it.they_say}”</button>
+                ))}
+                <button className="link" onClick={() => setReplyMode("")}>← Back</button>
+              </div>
+            ) : replyMode === "rec" ? (
+              <div className="followup-rec">
+                <p className="thinking"><span className="dot live" /> {interim ? `“${interim.slice(-80)}”` : "Listening to their reply…"}</p>
+                <button className="btn primary" onClick={doneReplyRec}>✓ Done, answer it</button>
+              </div>
+            ) : (
+              <div className="followup-btns">
+                {supported && <button className="btn primary" onClick={startReplyRec}>🎙 Record it</button>}
+                <button className="btn" onClick={() => setReplyMode("type")}>⌨ Type it</button>
+                {playbookNow.length > 0 && <button className="btn teal wide" onClick={() => setReplyMode("pick")}>📖 Pick their argument</button>}
+              </div>
+            )}
+            {replyErr && <p className="hint" style={{ margin: "6px 0 0", color: "var(--bad, #f66)" }}>{replyErr}</p>}
+          </div>
+        )}
+        {picked && !followUp && (
+          <div className="ready">
+            <div className="ready-head">📖 Ready answer · they said “{picked.they_say}”</div>
+            <CopyCard text={picked.answer} small label="Playbook" onUse={(t) => markUsed(t, "Playbook")} />
+          </div>
+        )}
+        {ready && !followUp && !picked && (
           <div className="ready">
             <div className="ready-head">📖 Ready answer · they&apos;re saying “{ready.they_say}”</div>
-            <CopyCard text={ready.answer} small label="Playbook" />
+            <CopyCard text={ready.answer} small label="Playbook" onUse={(t) => markUsed(t, "Playbook")} />
           </div>
         )}
         {(liveErr || askErr || factErr) && (
