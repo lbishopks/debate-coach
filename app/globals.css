@@ -93,7 +93,7 @@ details.more summary { cursor: pointer; color: var(--muted); font-size: 14px; pa
   padding: 10px 14px calc(10px + env(safe-area-inset-bottom)); }
 .dock .inner { max-width: 1100px; margin: 0 auto; display: flex; gap: 10px; }
 .dock .btn { flex: 1; padding: 14px; font-size: 16px; }
-.live-wrap { padding-bottom: 110px; }
+.live-wrap { padding-bottom: 170px; }
 
 /* Accounts and plans */
 .acct { display: flex; align-items: center; gap: 10px; margin-left: auto; }
@@ -221,3 +221,18 @@ a.link { text-decoration: none; }
 .hist-item b { color: var(--text); }
 a.btn { color: inherit; text-decoration: none; } a.btn.primary { color: #fff; }
 .account-row { margin-top: 10px; }
+
+/* Quick question: ask bar above the bottom buttons, answer pops up above it */
+.ask-bar { max-width: 1100px; margin: 0 auto 8px; display: flex; gap: 8px; }
+.ask-bar input { flex: 1; min-width: 0; padding: 10px 12px; border-radius: 12px; font-size: 16px; }
+.ask-bar .btn { flex: none; padding: 10px 16px; }
+.ask-panel { max-width: 1100px; margin: 0 auto 8px; background: var(--panel); border: 1px solid var(--accent2); border-radius: 14px; padding: 10px 12px; max-height: 45vh; overflow-y: auto; box-shadow: 0 -6px 24px rgba(0,0,0,.45); }
+.ask-head { display: flex; align-items: center; gap: 8px; }
+.ask-q { flex: 1; font-size: 13px; color: var(--muted); }
+.ask-loading { font-size: 14px; color: var(--muted); padding: 6px 0; display: flex; align-items: center; gap: 8px; }
+.ask-body { position: relative; display: block; width: 100%; text-align: left; background: none; border: 0; color: inherit; padding: 4px 0 0; cursor: pointer; font: inherit; }
+.ask-body .tap { position: absolute; right: 0; top: 4px; font-size: 11px; color: var(--muted); }
+.ask-answer { font-size: 17px; line-height: 1.35; padding-right: 72px; }
+.ask-body ul { margin: 6px 0 0; padding-left: 18px; font-size: 15px; line-height: 1.4; }
+.ask-meta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; font-size: 12px; }
+.ask-meta a { color: var(--accent); }

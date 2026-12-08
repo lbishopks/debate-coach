@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { SignInButton, SignUpButton, UserButton, useAuth, useClerk } from "@clerk/nextjs";
 import Link from "next/link";
-import { CopyCard, FactResult, Rich, type Fact } from "@/components/Cards";
+import { CopyCard, FactResult, Rich, copyText, plain, type Fact } from "@/components/Cards";
 import { DeepgramListener, type Segment } from "@/lib/deepgram";
 import { DEFAULT_PREFS, LANGUAGES, LENGTHS, STYLES, STYLE_HELP, TONES, TONE_HELP, type Prefs, cleanPrefs } from "@/lib/prefs";
 import { type Debate, newDebateId, saveDebate } from "@/lib/history";
@@ -568,6 +568,37 @@ export default function Home() {
       setFactBusy(false);
       refreshMe();
     }
+  };
+
+  // ----- Quick question (live screen) -----
+  type AskAnswer = { question: string; answer: string; points: string[]; date: string; sources: { title: string; url: string; age?: string }[]; demo?: boolean };
+  const [ask, setAsk] = useState("");
+  const [askBusy, setAskBusy] = useState(false);
+  const [askRes, setAskRes] = useState<AskAnswer | null>(null);
+  const [askErr, setAskErr] = useState("");
+  const [askCopied, setAskCopied] = useState(false);
+  const askNow = async () => {
+    const q = ask.trim();
+    if (!q || askBusy) return;
+    setAskBusy(true);
+    setAskErr("");
+    setAskRes(null);
+    try {
+      const data = await api<AskAnswer>("/api/ask", { question: q, topic, side, prefs, heard: recentText(30_000) });
+      setDemo(Boolean(data.demo));
+      setAskRes(data);
+      setAsk("");
+    } catch (e) {
+      setAskErr((e as Error).message);
+    } finally {
+      setAskBusy(false);
+    }
+  };
+  const copyAsk = async () => {
+    if (!askRes) return;
+    await copyText([plain(askRes.answer), ...askRes.points.map((p) => "- " + plain(p))].join("\n"));
+    setAskCopied(true);
+    setTimeout(() => setAskCopied(false), 1500);
   };
 
   // Checks the last ~30 seconds of what it heard, and shows the answer right on the live screen.
@@ -1264,6 +1295,39 @@ export default function Home() {
       </div>
 
       <div className="dock">
+        {(askRes || askBusy || askErr) && (
+          <div className="ask-panel" role="dialog" aria-label="Answer">
+            <div className="ask-head">
+              <span className="ask-q">❓ {askBusy ? "Looking it up…" : askRes?.question ?? "Question"}</span>
+              <button className="x" onClick={() => { setAskRes(null); setAskErr(""); }} title="Close">×</button>
+            </div>
+            {askErr && <div className="error">{askErr}</div>}
+            {askBusy && <div className="ask-loading"><span className="dot live" /> Finding a quick answer…</div>}
+            {askRes && (
+              <button className="ask-body" onClick={copyAsk} title="Tap to copy">
+                <span className="tap">{askCopied ? "Copied ✓" : "Tap to copy"}</span>
+                <div className="ask-answer"><Rich text={askRes.answer} /></div>
+                {askRes.points.length > 0 && (
+                  <ul>{askRes.points.map((p, i) => <li key={i}><Rich text={p} /></li>)}</ul>
+                )}
+                {(askRes.date || askRes.sources.length > 0) && (
+                  <div className="ask-meta">
+                    {askRes.date && <span className="badge">{askRes.date}</span>}
+                    {askRes.sources.map((s, i) => (
+                      <a key={i} href={s.url} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>
+                        {new URL(s.url).hostname.replace(/^www\./, "")}
+                      </a>
+                    ))}
+                  </div>
+                )}
+              </button>
+            )}
+          </div>
+        )}
+        <form className="ask-bar" onSubmit={(e) => { e.preventDefault(); askNow(); }}>
+          <input value={ask} onChange={(e) => setAsk(e.target.value)} placeholder="❓ Ask anything… e.g. latest inflation rate" enterKeyHint="search" maxLength={400} />
+          <button className="btn small primary" disabled={askBusy || !ask.trim()}>{askBusy ? "…" : "Ask"}</button>
+        </form>
         <div className="inner">
           <button className="btn" disabled={liveBusy || (lines.length === 0 && !typed.trim())}
             onClick={() => { if (typed.trim()) { sendTyped(); setTyped(""); } else comebacksNow(); }}>
