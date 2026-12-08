@@ -25,6 +25,7 @@ type Recognizer = any;
 
 const SPEEDS = ["Normal", "Fast"] as const;
 const WINDOW_MS = 60_000; // send the last 60 seconds of speech
+const MIN_GAP_MS = 6_000; // live answers at most every 6 s (server allows 10 a minute)
 
 const SUGGESTED = [
   "Does God exist?",
@@ -201,6 +202,7 @@ export default function Home() {
   const lastCallRef = useRef(0);
   const pendingRef = useRef(false);
   const sendFreshRef = useRef<() => void>(() => {});
+  const laterRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const busyRef = useRef(false);
   const wakeRef = useRef<WakeLockSentinel | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -351,6 +353,13 @@ export default function Home() {
     const others = mine === null ? linesRef.current : linesRef.current.filter((l) => l.speaker !== mine);
     const newest = others.at(-1)?.t ?? 0;
     if (newest <= lastSentRef.current) return;
+    // Stay under the server's limit (COMEBACKS_PER_MINUTE = 10): at most one call every 6 s.
+    const wait = MIN_GAP_MS - (Date.now() - lastCallRef.current);
+    if (wait > 0) {
+      clearTimeout(laterRef.current);
+      laterRef.current = setTimeout(() => sendFreshRef.current(), wait);
+      return;
+    }
     const ms = Math.min(5 * 60_000, Math.max(WINDOW_MS, Date.now() - lastSentRef.current + 20_000));
     lastSentRef.current = newest;
     lastCallRef.current = Date.now();
@@ -365,7 +374,7 @@ export default function Home() {
     if (!listening) return;
     const last = lines.at(-1);
     if (!last || (meRef.current !== null && last.speaker === meRef.current)) return;
-    const gap = Math.max(1200, 4000 - (Date.now() - lastCallRef.current)); // at most one call every ~4 s
+    const gap = Math.max(1200, MIN_GAP_MS - (Date.now() - lastCallRef.current));
     const id = setTimeout(sendFresh, gap);
     return () => clearTimeout(id);
   }, [lines, listening, sendFresh]);
@@ -374,7 +383,10 @@ export default function Home() {
   useEffect(() => {
     if (!listening) return;
     const id = setInterval(sendFresh, Math.max(5, Number(every) || 15) * 1000);
-    return () => clearInterval(id);
+    return () => {
+      clearInterval(id);
+      clearTimeout(laterRef.current);
+    };
   }, [listening, every, sendFresh]);
 
   // While listening, use one minute of live time each minute. Stops when time runs out.
@@ -1036,7 +1048,7 @@ export default function Home() {
             label="Refresh speed"
             options={SPEEDS}
             value={every === "5" ? "Fast" : "Normal"}
-            help={{ Normal: "new comebacks and points about every 15 seconds", Fast: "about every 5 seconds while they talk" }}
+            help={{ Normal: "new comebacks and points about every 15 seconds", Fast: "about every 6 seconds while they talk" }}
             best="Normal"
             onPick={(v) => setEvery(v === "Fast" ? "5" : "15")}
           />
