@@ -5,6 +5,7 @@ import { SignInButton, SignUpButton, UserButton, useAuth, useClerk } from "@cler
 import Link from "next/link";
 import { CopyCard, FactResult, Rich, ScorecardView, type ScorecardData, Sheet, copyText, plain, type Fact } from "@/components/Cards";
 import { FeedbackProvider, Vote } from "@/components/Feedback";
+import { BigAnswer, CHANNEL, type BigState, liveParse } from "@/components/BigAnswer";
 import { type Pin, PinButton, PinProvider, PinnedStrip } from "@/components/Pins";
 import { DeepgramListener, type Segment } from "@/lib/deepgram";
 import { BELIEFS_MAX, DEFAULT_PREFS, LANGUAGES, LENGTHS, STYLES, STYLE_HELP, TONES, TONE_HELP, type Prefs, cleanPrefs } from "@/lib/prefs";
@@ -752,14 +753,94 @@ export default function Home() {
   const [askErr, setAskErr] = useState("");
   const [askCopied, setAskCopied] = useState(0);
   const askRes = askLog[0] ?? null;
+  // ----- Big answer window: large, instant (streamed) answer, full screen or in its own window -----
+  const [big, setBig] = useState<BigState | null>(null);
+  const [bigOpen, setBigOpen] = useState(false);
+  const [bigAuto, setBigAuto] = useSaved("dc.bigAuto", "1"); // open the big view on every ask
+  const chanRef = useRef<BroadcastChannel | null>(null);
+  const popAliveRef = useRef(0); // last ping from a pop-out window
+  const bigRef = useRef<BigState | null>(null);
+  const pairRef = useRef("");
+  useEffect(() => {
+    if (typeof BroadcastChannel === "undefined") return;
+    // One channel per live tab, so a pop-out only shows answers from the tab that opened it.
+    pairRef.current = Math.random().toString(36).slice(2, 10);
+    const ch = new BroadcastChannel(`${CHANNEL}:${pairRef.current}`);
+    chanRef.current = ch;
+    ch.onmessage = (e) => {
+      if (e.data?.type === "hello" || e.data?.type === "ping") {
+        if (e.data.type === "hello") ch.postMessage({ type: "state", state: bigRef.current });
+        popAliveRef.current = Date.now();
+      }
+    };
+    return () => ch.close();
+  }, []);
+  const pushBig = (st: BigState | null) => {
+    bigRef.current = st;
+    setBig(st);
+    chanRef.current?.postMessage({ type: "state", state: st });
+  };
+  const popOut = () => {
+    window.open(`/answer?k=${pairRef.current}`, `dc-answer-${pairRef.current}`, "popup,width=560,height=760");
+    setBigOpen(false);
+  };
+  const popAlive = () => Date.now() - popAliveRef.current < 5000;
+  const latestKill = batches[0]?.kill_shot;
+  useEffect(() => {
+    if (bigRef.current && latestKill && bigRef.current.kill !== latestKill) pushBig({ ...bigRef.current, kill: latestKill });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [latestKill]);
+
+  /** Streams the answer so the first words show in about a second. Returns the finished answer. */
+  const askStream = async (body: object, onText: (text: string, searching: boolean) => void) => {
+    const res = await fetch("/api/ask", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...body, stream: true }) });
+    if (!res.ok || !res.body || (res.headers.get("content-type") ?? "").includes("application/json")) {
+      const data = await res.json().catch(() => ({ error: "Bad response from server." }));
+      if (!res.ok) throw new ApiError(data.error || "Request failed.", Boolean(data.upgrade));
+      return data as AskAnswer; // demo mode answers all at once
+    }
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let buf = "";
+    let text = "";
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let nl: number;
+      while ((nl = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, nl);
+        buf = buf.slice(nl + 1);
+        if (!line.trim()) continue;
+        const ev = JSON.parse(line);
+        if (ev.t === "text") {
+          text += ev.text;
+          onText(text, false);
+        } else if (ev.t === "searching") onText(text, true);
+        else if (ev.t === "error") throw new ApiError(ev.error);
+        else if (ev.t === "done") return ev as AskAnswer;
+      }
+    }
+    throw new ApiError("The answer was cut off. Try again.");
+  };
+
   const askNow = async (kind: AskKind = "question") => {
     const q = ask.trim();
     if (!q || askBusy) return;
     setAskBusy(kind);
     setAskErr("");
     setAskOpen(true);
+    const id = Date.now();
+    const kill = batches[0]?.kill_shot;
+    let st: BigState = { id, question: q, kind, text: "", status: "thinking", kill };
+    pushBig(st);
+    if (bigAuto && !popAlive()) setBigOpen(true);
     try {
-      const data = await api<AskAnswer>("/api/ask", { question: q, kind, topic, side, prefs, heard: recentText(60_000) });
+      const data = await askStream({ question: q, kind, topic, side, prefs, heard: recentText(60_000) }, (text, searching) => {
+        st = { ...st, text, status: searching ? "searching" : liveParse(text).answer ? "streaming" : st.status };
+        pushBig(st);
+      });
+      pushBig({ ...st, status: "done", final: { answer: data.answer, points: data.points, date: data.date, sources: data.sources } });
       setDemo(Boolean(data.demo));
       setAskLog((l) => [{ ...data, kind, question: q, id: Date.now() }, ...l].slice(0, 20));
       // Saved with this debate, so it shows up in history (and search).
@@ -771,6 +852,7 @@ export default function Home() {
       setAsk("");
     } catch (e) {
       setAskErr((e as Error).message);
+      pushBig({ ...st, status: "error", error: (e as Error).message });
     } finally {
       setAskBusy("");
     }
@@ -1467,6 +1549,19 @@ export default function Home() {
     <FeedbackProvider value={fbCtx}>
     <PinProvider value={pinCtx}>
     <div className="wrap live-wrap">
+      {bigOpen && (
+        <div className="big-overlay" role="dialog" aria-label="Big answer">
+          <BigAnswer s={big} onClose={() => setBigOpen(false)} onPopOut={popOut} />
+          <form className="ask-bar big-ask" onSubmit={(e) => { e.preventDefault(); askNow("question"); }}>
+            <input value={ask} onChange={(e) => setAsk(e.target.value)} placeholder="Ask another…" enterKeyHint="search" maxLength={600} />
+            <button className="btn small primary" disabled={!!askBusy || !ask.trim()}>{askBusy === "question" ? "…" : "❓ Ask"}</button>
+            <button type="button" className="btn small teal" disabled={!!askBusy || !ask.trim()} onClick={() => askNow("argument")}>{askBusy === "argument" ? "…" : "💪 Stronger"}</button>
+          </form>
+          <label className="hint big-auto">
+            <input type="checkbox" checked={!!bigAuto} onChange={(e) => setBigAuto(e.target.checked ? "1" : "")} /> Open this big view every time I ask
+          </label>
+        </div>
+      )}
       <div className="livebar">
         <button className="topic link" style={{ textAlign: "left", color: "inherit" }} onClick={() => setEditing((e) => !e)}>
           <b>{topic || "Live debate"}</b>
@@ -1497,6 +1592,8 @@ export default function Home() {
       <div className="mode-switch" role="group" aria-label="How it helps">
         <button className={!auto ? "on" : ""} onClick={() => setMode("ask")}>🙋 I ask</button>
         <button className={auto ? "on" : ""} onClick={() => setMode("auto")}>⚡ Auto comebacks</button>
+        <button className="big-btn" onClick={() => setBigOpen(true)} title="Show the answer big">⛶ Big answer</button>
+        <button className="big-btn" onClick={popOut} title="Open the answer in its own window">⧉</button>
         <span className="hint">{auto ? "Sends comebacks on its own as they talk." : "Listens for context. Answers when you ask."}</span>
       </div>
       <div className="topic-strip">

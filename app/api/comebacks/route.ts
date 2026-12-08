@@ -52,7 +52,7 @@ Rules:
 - claim: the opponent's latest claim, under 12 words, plain words.
 - kill_shot: the one line that wins this exchange, under 15 words. It can sharpen your best comeback but should hit harder and shorter.
 - fallacy: only if the opponent's LATEST claim clearly commits a named logical fallacy (strawman, whataboutism, ad hominem, moving the goalposts, false dilemma, slippery slope, appeal to authority, hasty generalization, red herring, etc.). Be strict: if it's just a weak argument, leave both fields empty.
-- contradiction: only if something an opponent says now clearly conflicts with something they said earlier (in the transcript or in "Opponent's earlier claims"). Quote both sides closely. Be strict: different emphasis is not a contradiction. Otherwise leave all fields empty.
+- contradiction: only if something an opponent says now clearly conflicts with something they said earlier (in the transcript or in "Opponent's earlier claims"). Quote both sides closely. Be strict: different emphasis is not a contradiction. When there are several opponents, the earlier claims may come from different people: only flag a contradiction when the same person said both (check the speaker labels in the transcript). Otherwise leave all fields empty.
 - gotchas: 2 short questions that force the opponent to commit, concede, or admit they lack evidence. No yes/no traps that are easy to dodge.
 - winning: an honest read of who is ahead from the transcript (0 = losing badly, 50 = even, 100 = winning clearly). Use 50 if there is too little to judge.
 - push: the opponent's weakest spot or the debater's strongest unanswered point to press next.
@@ -122,7 +122,7 @@ export async function POST(req: Request) {
       fallacy: o.fallacy.name.trim() && o.fallacy.counter.trim() ? o.fallacy : null,
       contradiction: o.contradiction.callout.trim() && o.contradiction.then.trim() ? o.contradiction : null,
       gotchas: o.gotchas.filter((g) => g.trim()).slice(0, 3),
-      winning: Math.max(0, Math.min(100, Math.round(Number(o.winning) || 50))),
+      winning: Number.isFinite(Number(o.winning)) ? Math.max(0, Math.min(100, Math.round(Number(o.winning)))) : 50,
       push: o.push,
     });
   } catch (err) {

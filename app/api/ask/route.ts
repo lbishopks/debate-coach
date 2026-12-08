@@ -74,6 +74,8 @@ export async function POST(req: Request) {
     });
   }
 
+  if (body.stream === true) return streamAnswer(who.uid, question, kind, topic, side, heard, prefs);
+
   try {
     const client = getClient();
     const messages: Anthropic.Beta.Messages.BetaMessageParam[] = [
@@ -109,4 +111,66 @@ export async function POST(req: Request) {
   } catch (err) {
     return errorResponse(err);
   }
+}
+
+/**
+ * Same answer, streamed so the first words show within about a second. Sends one JSON object per
+ * line: {"t":"text","text":"..."} as words arrive, then {"t":"done",...answer} or {"t":"error",...}.
+ */
+function streamAnswer(uid: string, question: string, kind: "question" | "argument", topic: string, side: string, heard: string, prefs: ReturnType<typeof cleanPrefs>) {
+  const enc = new TextEncoder();
+  const body = new ReadableStream({
+    async start(ctrl) {
+      const send = (o: object) => ctrl.enqueue(enc.encode(JSON.stringify(o) + "\n"));
+      const client = getClient();
+      const messages: Anthropic.Beta.Messages.BetaMessageParam[] = [
+        {
+          role: "user",
+          content:
+            `Debate topic: ${topic || "(not given)"}\nMy side: ${side || "(not given)"}\n` +
+            (heard ? `Just heard in the debate: """${heard}"""\n` : "") +
+            `Answer in ${prefs.language}.\n\n${kind === "argument" ? "My argument" : "Question"}: ${question}`,
+        },
+      ];
+      let res: Anthropic.Beta.Messages.BetaMessage | null = null;
+      let spent = 0;
+      // Usage of the round in progress, so a request cut off midway is still counted.
+      let partial: { input_tokens: number; output_tokens: number } | null = null;
+      try {
+        for (let i = 0; i < 3; i++) {
+          const stream = client.beta.messages.stream({
+            model: LIVE_MODEL,
+            max_tokens: 3000,
+            output_config: { effort: "low" },
+            system: `${kind === "argument" ? `${ARGUMENT}\nThe debater's style: ${comebackStyleText(prefs)}` : SYSTEM}\nToday is ${new Date().toDateString()}.`,
+            tools: [{ type: "web_search_20260318", name: "web_search", max_uses: 2 }],
+            messages,
+          });
+          for await (const ev of stream) {
+            if (ev.type === "message_start") partial = { input_tokens: ev.message.usage.input_tokens, output_tokens: ev.message.usage.output_tokens };
+            else if (ev.type === "message_delta" && partial) partial.output_tokens = ev.usage.output_tokens;
+            if (ev.type === "content_block_delta" && ev.delta.type === "text_delta") send({ t: "text", text: ev.delta.text });
+            else if (ev.type === "content_block_start" && ev.content_block.type === "server_tool_use") send({ t: "searching" });
+          }
+          res = await stream.finalMessage();
+          partial = null;
+          spent += costOf(res.model, res.usage);
+          if (res.stop_reason !== "pause_turn") break;
+          messages.push({ role: "assistant", content: res.content });
+        }
+        await addCost(uid, spent).catch(console.error);
+        if (!res || res.stop_reason === "refusal") send({ t: "error", error: "The AI couldn't answer that one." });
+        else {
+          const { text, sources } = textAndSources(res.content, 3);
+          send({ t: "done", question, ...parse(text), sources });
+        }
+      } catch (err) {
+        await addCost(uid, spent + costOf(LIVE_MODEL, partial)).catch(console.error);
+        console.error(err);
+        send({ t: "error", error: "Couldn't get an answer. Try again." });
+      }
+      ctrl.close();
+    },
+  });
+  return new Response(body, { headers: { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store", "X-Accel-Buffering": "no" } });
 }
