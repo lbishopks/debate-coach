@@ -619,6 +619,16 @@ export default function Home() {
     setDictating(true);
   };
 
+  // Leaving the Fact check screen turns the mic off.
+  useEffect(() => {
+    if (screen !== "fact" && dictRef.current) {
+      dictRef.current.stop();
+      dictRef.current = null;
+      setDictating(false);
+      setDictInterim("");
+    }
+  }, [screen]);
+
   // Checks the last ~30 seconds of what it heard, and shows the answer right on the live screen.
   const factFromLive = () => {
     const text =
