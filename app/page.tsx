@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { SignInButton, SignUpButton, UserButton, useAuth } from "@clerk/nextjs";
+import { SignInButton, SignUpButton, UserButton, useAuth, useClerk } from "@clerk/nextjs";
 import Link from "next/link";
 import { CopyCard, FactResult, Rich, type Fact } from "@/components/Cards";
 import { DeepgramListener, type Segment } from "@/lib/deepgram";
@@ -103,6 +103,7 @@ function Sheet({ md }: { md: string }) {
 
 export default function Home() {
   const { isLoaded, isSignedIn } = useAuth();
+  const clerk = useClerk();
   const [screen, setScreen] = useState<Screen>("setup");
   const [me, setMeInfo] = useState<Me | null>(null);
   const [meErr, setMeErr] = useState("");
@@ -931,6 +932,14 @@ export default function Home() {
           🎯 My debate style <span>{prefs.tone} · {prefs.length} · {prefs.style}{prefs.language !== "English" ? ` · ${prefs.language}` : ""}</span>
         </button>
         <Link className="btn hist-link" href="/history">🕘 Past debates</Link>
+        <div className="row account-row">
+          <button className="btn" onClick={() => clerk.openUserProfile()}>👤 My account</button>
+          <button className="btn" onClick={() => showPlans()}>💳 Plan &amp; billing</button>
+        </div>
+        <p className="hint" style={{ textAlign: "center" }}>
+          Name, email, password and photo are in My account.{" "}
+          <button className="link" onClick={() => clerk.signOut({ redirectUrl: "/" })}>Log out</button>
+        </p>
       </div>
     );
   }
