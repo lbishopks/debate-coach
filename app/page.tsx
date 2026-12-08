@@ -139,6 +139,8 @@ export default function Home() {
   const [quickTopic, setQuickTopic] = useState<string | null>(null); // the quick type box
   const [switched, setSwitched] = useState<{ from: string; side: string } | null>(null);
   const dismissedRef = useRef(new Set<string>());
+  const cutRef = useRef(0); // speech before this time is about an old subject: don't send it
+  const skipWarmupRef = useRef(false); // the New subject answer already brought fresh points
   const recent: { topic: string; side: string }[] = (() => {
     try {
       return JSON.parse(recentRaw);
@@ -148,10 +150,14 @@ export default function Home() {
   })();
   const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9 ]/g, "").trim();
 
-  /** Switch subject instantly. Listening keeps going. */
-  const switchTopic = (t: string, newSide?: string) => {
+  /**
+   * Switch subject instantly. Listening keeps going. Speech from before the switch is no longer
+   * sent (`keepMs` keeps the last few seconds, for switches the AI noticed from what was just said).
+   */
+  const switchTopic = (t: string, newSide?: string, keepMs = 0) => {
     t = t.trim();
     if (!t || norm(t) === norm(topic)) return;
+    cutRef.current = Date.now() - keepMs;
     const remembered = recent.find((r) => norm(r.topic) === norm(t))?.side;
     const list = [{ topic, side }, ...recent].filter((r, i, a) => r.topic && norm(r.topic) !== norm(t) && a.findIndex((x) => norm(x.topic) === norm(r.topic)) === i);
     setRecentRaw(JSON.stringify(list.slice(0, 6)));
@@ -170,10 +176,13 @@ export default function Home() {
 
   const onTopicHeard = (t?: string) => {
     if (!t || norm(t) === norm(topic) || dismissedRef.current.has(norm(t))) return;
-    // Ignore tiny rewordings of the current topic ("Gun control" vs "Gun control laws").
-    const a = new Set(norm(t).split(" ")), b = norm(topic).split(" ");
-    if (topic && b.filter((w) => w.length > 3 && a.has(w)).length >= Math.min(2, b.length)) return;
-    if (autoTopic) switchTopic(t);
+    // Ignore rewordings of the current topic ("Gun control" vs "Gun control laws"):
+    // most of the new topic's main words are already in the old one.
+    const stem = (w: string) => w.slice(0, 5);
+    const old = new Set(norm(topic).split(" ").filter((w) => w.length > 3).map(stem));
+    const fresh = norm(t).split(" ").filter((w) => w.length > 3).map(stem);
+    if (topic && fresh.length && fresh.filter((w) => old.has(w)).length / fresh.length > 0.5) return;
+    if (autoTopic) switchTopic(t, undefined, 20_000);
     else setHeardTopic(t);
   };
 
@@ -299,7 +308,7 @@ export default function Home() {
   // Recent speech as text. With speaker labels: one "NAME: words" line per turn.
   const recentText = useCallback(
     (ms = WINDOW_MS, opponentsOnly = false) => {
-      const cutoff = Date.now() - ms;
+      const cutoff = Math.max(Date.now() - ms, cutRef.current);
       let recent = linesRef.current.filter((l) => l.t >= cutoff);
       const mine = meRef.current;
       if (opponentsOnly && mine !== null) recent = recent.filter((l) => l.speaker !== mine);
@@ -317,14 +326,14 @@ export default function Home() {
   );
 
   const getComebacks = useCallback(
-    async (transcript: string, warmup = false) => {
+    async (transcript: string, warmup = false, newSubject = false) => {
       if ((!transcript.trim() && !warmup) || busyRef.current) return;
       const askedIn = debateRef.current?.id; // results belong to the debate that asked
       busyRef.current = true;
       if (transcript.trim()) setLiveBusy(true);
       setLiveErr("");
       try {
-        const data = await api<{ comebacks: Comeback[]; claim?: string; points?: string[]; topic_now?: string }>("/api/comebacks", { transcript, topic, side, prefs, warmup });
+        const data = await api<{ comebacks: Comeback[]; claim?: string; points?: string[]; topic_now?: string }>("/api/comebacks", { transcript, topic, side, prefs, warmup, newSubject });
         if (data.points?.length) {
           setPoints(data.points);
           setPointsAt(Date.now());
@@ -334,7 +343,12 @@ export default function Home() {
           const batch: Batch = { id: Date.now(), items: data.comebacks, claim: data.claim };
           if (askedIn) ownerRef.current.set(batch, askedIn);
           setBatches((b) => [batch, ...b].slice(0, 8));
-          onTopicHeard(data.topic_now);
+          if (newSubject && data.topic_now) {
+            // The user said the subject changed: take the AI's new subject without second-guessing it.
+            if (norm(data.topic_now) !== norm(topic)) skipWarmupRef.current = true;
+            dismissedRef.current.delete(norm(data.topic_now));
+            switchTopic(data.topic_now, undefined, 20_000);
+          } else onTopicHeard(data.topic_now);
         }
       } catch (e) {
         setLiveErr((e as Error).message);
@@ -505,6 +519,10 @@ export default function Home() {
   // Fresh talking points when the debate starts and whenever the topic changes.
   useEffect(() => {
     if (screen !== "live") return;
+    if (skipWarmupRef.current) {
+      skipWarmupRef.current = false;
+      return;
+    }
     const id = setTimeout(() => getComebacks(recentText(), true), 1200);
     return () => clearTimeout(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -535,6 +553,41 @@ export default function Home() {
     setLines((l) => [...l, { t, text }].slice(-300));
     getComebacks(text);
   };
+
+  // "New subject" button: forget the old subject's speech and answers, and let the AI name the
+  // new subject from the last ~20 seconds. If nothing was said yet, it waits for the next words.
+  const [newSubjectWait, setNewSubjectWait] = useState<"" | "wait" | "find">("");
+  const newSubjectRef = useRef(false);
+  const newSubjectNow = () => {
+    cutRef.current = Date.now() - 20_000;
+    lastSentRef.current = Date.now();
+    setPoints([]);
+    setBatches([]);
+    setHeardTopic("");
+    const text = recentText(20_000);
+    if (!text.trim()) {
+      newSubjectRef.current = true;
+      setNewSubjectWait("wait");
+      return;
+    }
+    newSubjectRef.current = false;
+    setNewSubjectWait("find");
+    const tryNow = (n = 0) => {
+      if (busyRef.current && n < 20) return void setTimeout(() => tryNow(n + 1), 400);
+      getComebacks(text, false, true).finally(() => setNewSubjectWait(""));
+    };
+    tryNow();
+  };
+
+  // Waiting for words on the new subject: ask as soon as they pause.
+  useEffect(() => {
+    if (!newSubjectRef.current || !lines.length) return;
+    const id = setTimeout(() => {
+      if (newSubjectRef.current) newSubjectNow();
+    }, 1500);
+    return () => clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lines]);
 
   const comebacksNow = () => {
     lastSentRef.current = Date.now();
@@ -1123,7 +1176,7 @@ export default function Home() {
           <ul>
             <li><b>Stop listening</b> (top right) turns the mic off. Tap again to turn it on.</li>
             <li><b>Tap a comeback</b> to copy it.</li>
-            <li><b>Topic changed?</b> It follows on its own. Or tap a topic chip.</li>
+            <li><b>Subject changed?</b> Tap <b>🔄 New subject</b> at the bottom. It finds the new subject from what was just said.</li>
           </ul>
           <button className="btn small" onClick={() => { setShowHowTo(false); localStorage.setItem("dc.howto", "1"); }}>Got it</button>
         </div>
@@ -1265,6 +1318,9 @@ export default function Home() {
 
       <div className="dock">
         <div className="inner">
+          <button className="btn subject-btn" onClick={newSubjectNow} disabled={newSubjectWait === "find"}>
+            {newSubjectWait === "find" ? "🔄 Finding it…" : newSubjectWait === "wait" ? "👂 Listening for it…" : "🔄 New subject"}
+          </button>
           <button className="btn" disabled={liveBusy || (lines.length === 0 && !typed.trim())}
             onClick={() => { if (typed.trim()) { sendTyped(); setTyped(""); } else comebacksNow(); }}>
             ⚡ Comebacks now
