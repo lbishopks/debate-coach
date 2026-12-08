@@ -221,6 +221,7 @@ export default function Home() {
   const getComebacks = useCallback(
     async (transcript: string, warmup = false) => {
       if ((!transcript.trim() && !warmup) || busyRef.current) return;
+      const askedIn = debateRef.current?.id; // results belong to the debate that asked
       busyRef.current = true;
       if (transcript.trim()) setLiveBusy(true);
       setLiveErr("");
@@ -232,7 +233,9 @@ export default function Home() {
         }
         setDemo(Boolean(data.demo));
         if (transcript.trim()) {
-          setBatches((b) => [{ id: Date.now(), items: data.comebacks, claim: data.claim }, ...b].slice(0, 8));
+          const batch: Batch = { id: Date.now(), items: data.comebacks, claim: data.claim };
+          if (askedIn) ownerRef.current.set(batch, askedIn);
+          setBatches((b) => [batch, ...b].slice(0, 8));
           onTopicHeard(data.topic_now);
         }
       } catch (e) {
@@ -425,9 +428,12 @@ export default function Home() {
     setFactBusy(true);
     setFactErr("");
     setFact(null);
+    // Only checks started on the live screen are saved to that debate's history.
+    const askedIn = screen === "live" ? debateRef.current?.id : undefined;
     try {
       const data = await api<Fact>("/api/factcheck", { claim: text, prefs }, code);
       setDemo(Boolean(data.demo));
+      if (askedIn) ownerRef.current.set(data, askedIn);
       setFact(data);
     } catch (e) {
       setFactErr((e as Error).message);
@@ -514,6 +520,7 @@ export default function Home() {
   // ----- History: record this debate so it can be reviewed later -----
   const debateRef = useRef<Debate | null>(null);
   const loggedRef = useRef<WeakSet<object>>(new WeakSet());
+  const ownerRef = useRef(new WeakMap<object, string>()); // which debate asked for each result
 
   const startHistory = () => {
     if (debateRef.current) return;
@@ -542,7 +549,7 @@ export default function Home() {
     if (!d) return;
     let added = false;
     for (const b of [...batches].reverse()) {
-      if (loggedRef.current.has(b)) continue;
+      if (loggedRef.current.has(b) || ownerRef.current.get(b) !== d.id) continue;
       loggedRef.current.add(b);
       d.comebacks.push({ t: b.id, items: b.items, claim: b.claim });
       added = true;
@@ -552,7 +559,7 @@ export default function Home() {
 
   useEffect(() => {
     const d = debateRef.current;
-    if (!d || !fact || screen !== "live" || loggedRef.current.has(fact)) return;
+    if (!d || !fact || loggedRef.current.has(fact) || ownerRef.current.get(fact) !== d.id) return;
     loggedRef.current.add(fact);
     d.facts.push({ t: Date.now(), claim: fact.claim || claim, verdict: fact.verdict, key: fact.key, date: fact.date, why: fact.why, sources: fact.sources });
     saveHistory();
