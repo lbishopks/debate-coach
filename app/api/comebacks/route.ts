@@ -11,6 +11,7 @@ const Comebacks = z.object({
       text: z.string(),
     })
   ),
+  claim: z.string().describe("The opponent's latest claim in plain words, under 12 words. Empty if there is none yet."),
   topic_now: z
     .string()
     .describe("The subject being argued in the latest part of the transcript, 2-6 words, e.g. 'Gun control' or 'Does God exist?'"),
@@ -27,6 +28,9 @@ Rules:
 - Attack the argument, not the person. No slurs or insults about religion, race or identity.
 - If the transcript has no clear claim yet, give 3 strong general points for the debater's side.
 - The given topic and side may be out of date: live debates jump between subjects fast. Always answer what is being argued in the latest lines. If the subject changed, infer the debater's side from their own "ME:" lines (or from the old side) and set topic_now to the new subject.
+- Order the 3 comebacks best first: the first one should be the one you'd say right now.
+- In each comeback, wrap the 1-3 most important words in **double asterisks** so they can be read at a glance.
+- claim: the opponent's latest claim, under 12 words, plain words.
 - topic_now: a short name for the subject being argued right now. If it's still the given topic, repeat the given topic exactly.`;
 
 export async function POST(req: Request) {
@@ -66,7 +70,11 @@ export async function POST(req: Request) {
     if (res.stop_reason === "refusal" || !res.parsed_output) {
       return NextResponse.json({ error: "The AI couldn't answer that one. Try again." }, { status: 422 });
     }
-    return NextResponse.json({ comebacks: res.parsed_output.comebacks.slice(0, 3), topic_now: res.parsed_output.topic_now });
+    return NextResponse.json({
+      comebacks: res.parsed_output.comebacks.slice(0, 3),
+      claim: res.parsed_output.claim,
+      topic_now: res.parsed_output.topic_now,
+    });
   } catch (err) {
     return errorResponse(err);
   }
