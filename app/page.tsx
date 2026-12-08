@@ -15,7 +15,7 @@ type Line = { t: number; text: string; speaker?: number };
 type Screen = "setup" | "live" | "prep" | "fact" | "style" | "plans";
 type Limits = { live: number; fact: number; prep: number };
 type PlanInfo = { id: string; name: string; priceCents: number; limits: Limits; blurb: string };
-type Me = { plan: string; used: Limits; limits: Limits; paused: boolean; billing: boolean; plans: PlanInfo[] };
+type Me = { plan: string; used: Limits; limits: Limits; paused: boolean; billing: boolean; endsAt?: number | null; plans: PlanInfo[] };
 
 // The browser's built-in speech recognition (Chrome, Edge, Safari). Typed loosely on purpose.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -256,6 +256,22 @@ export default function Home() {
       window.location.href = d.url;
     } catch (e) {
       setPlanNote((e as Error).message);
+      setBillingBusy("");
+    }
+  };
+
+  /** Someone who already pays switches plan (or moves to Free) without leaving the app. */
+  const changePlan = async (plan: string) => {
+    setBillingBusy(plan);
+    setPlanNote("");
+    try {
+      await api("/api/billing/change", { plan });
+      setPickedPlan("");
+      await refreshMe();
+      setPlanNote("");
+    } catch (e) {
+      setPlanNote((e as Error).message);
+    } finally {
       setBillingBusy("");
     }
   };
@@ -786,7 +802,13 @@ export default function Home() {
         <div className="plans">
           {(me?.plans ?? []).map((p) => {
             const current = me?.plan === p.id;
-            const canPick = p.priceCents > 0 && !current && Boolean(me?.billing) && !billingBusy;
+            const paying = Boolean(me && me.plan !== "free");
+            const ending = Boolean(me?.endsAt);
+            // Free users pick a paid plan. Paying users can pick any other plan, incl. Free,
+            // or their own plan again to undo a pending cancel.
+            const canPick =
+              Boolean(me?.billing) && !billingBusy &&
+              (paying ? (!current || ending) && !(p.id === "free" && ending) : p.priceCents > 0 && !current);
             const picked = pickedPlan === p.id;
             return (
               <button
@@ -805,26 +827,37 @@ export default function Home() {
                   <li>{p.limits.fact} fact checks</li>
                   <li>{p.limits.prep} prep sheets</li>
                 </ul>
-                {current ? <span className="badge">Your plan</span> : canPick ? <span className="pick">{picked ? "✓ Selected" : "Tap to select"}</span> : null}
+                {current && !canPick ? <span className="badge">{ending && me?.endsAt ? `Your plan until ${new Date(me.endsAt).toLocaleDateString()}` : "Your plan"}</span> : canPick ? <span className="pick">{picked ? "✓ Selected" : "Tap to select"}</span> : null}
               </button>
             );
           })}
         </div>
         {(() => {
           const chosen = me?.plans.find((p) => p.id === pickedPlan);
-          if (!chosen) return me && me.plan === "free" ? <p className="hint">Tap a plan to select it. Tap again to unselect.</p> : null;
+          if (!chosen) return me ? <p className="hint">Tap a plan to select it. Tap again to unselect.</p> : null;
+          const paying = me?.plan !== "free";
+          const label = !paying
+            ? `Continue with ${chosen.name} · ${money(chosen.priceCents)}/month`
+            : chosen.id === me?.plan
+              ? `Keep ${chosen.name}`
+              : chosen.id === "free"
+                ? "Move to Free when this month ends"
+                : `Switch to ${chosen.name} · ${money(chosen.priceCents)}/month`;
           return (
             <div className="plan-go">
-              <button className="btn big primary" disabled={Boolean(billingBusy)} onClick={() => openBilling(chosen.id)}>
-                {billingBusy ? "Opening…" : `${me?.plan === "free" ? "Continue with" : "Switch to"} ${chosen.name} · ${money(chosen.priceCents)}/month`}
+              <button className="btn big primary" disabled={Boolean(billingBusy)} onClick={() => (paying ? changePlan(chosen.id) : openBilling(chosen.id))}>
+                {billingBusy ? (paying ? "Saving…" : "Opening…") : label}
               </button>
+              {paying && chosen.id !== "free" && chosen.id !== me?.plan && (
+                <p className="hint">Takes effect now. Stripe charges or credits the difference for the rest of the month.</p>
+              )}
               <button className="link" disabled={Boolean(billingBusy)} onClick={() => setPickedPlan("")}>Change plan</button>
             </div>
           );
         })()}
         {me && me.plan !== "free" && (
           <button className="btn" disabled={Boolean(billingBusy)} onClick={() => openBilling()}>
-            {billingBusy === "portal" ? "Opening…" : "Manage billing, change card or cancel"}
+            {billingBusy === "portal" ? "Opening…" : "Change card or see invoices"}
           </button>
         )}
       </div>
