@@ -1549,6 +1549,11 @@ export default function Home() {
       {bigOpen && (
         <div className="big-overlay" role="dialog" aria-label="Big answer">
           <BigAnswer s={big} onClose={() => setBigOpen(false)} onPopOut={popOut} />
+          <form className="ask-bar big-ask" onSubmit={(e) => { e.preventDefault(); askNow("question"); }}>
+            <input value={ask} onChange={(e) => setAsk(e.target.value)} placeholder="Ask another…" enterKeyHint="search" maxLength={600} />
+            <button className="btn small primary" disabled={!!askBusy || !ask.trim()}>{askBusy === "question" ? "…" : "❓ Ask"}</button>
+            <button type="button" className="btn small teal" disabled={!!askBusy || !ask.trim()} onClick={() => askNow("argument")}>{askBusy === "argument" ? "…" : "💪 Stronger"}</button>
+          </form>
           <label className="hint big-auto">
             <input type="checkbox" checked={!!bigAuto} onChange={(e) => setBigAuto(e.target.checked ? "1" : "")} /> Open this big view every time I ask
           </label>

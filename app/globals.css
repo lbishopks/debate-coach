@@ -378,3 +378,6 @@ textarea.beliefs { min-height: 70px; }
 .sc-verdict { margin: 0; font-weight: 600; line-height: 1.4; }
 .big-auto { display: block; max-width: 900px; margin: 14px auto 0; }
 .mode-switch .big-btn { border-color: var(--accent2); color: var(--accent2); }
+.big-auto { display: flex; align-items: center; gap: 8px; }
+.big-auto input { width: auto; margin: 0; }
+.big-ask { max-width: 900px; margin: 14px auto 0; }
