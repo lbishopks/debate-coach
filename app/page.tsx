@@ -754,9 +754,9 @@ export default function Home() {
         <header>
           <div className="logo">Debate<span>Coach</span></div>
         </header>
-        <h1 className="screen-title">Win your TikTok debates</h1>
+        <h1 className="screen-title">Win your live debates</h1>
         <p className="sub">
-          Live comebacks while you debate, instant fact checks with sources, and prep sheets before you go live.
+          Live comebacks while you debate, instant fact checks with sources, and prep sheets before you go live. Works for TikTok, YouTube, Twitch, X Spaces, Discord, podcasts or in person.
         </p>
         <div className="card stack">
           <SignUpButton mode="modal">
