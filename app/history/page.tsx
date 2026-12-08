@@ -63,6 +63,13 @@ export default function HistoryPage() {
           }}>🗑 Delete</button>
         </div>
 
+        {open.pins && open.pins.length > 0 && (
+          <div className="card">
+            <h2>Pinned ({open.pins.length})</h2>
+            {open.pins.map((p, i) => <CopyCard key={i} text={p} small />)}
+          </div>
+        )}
+
         {open.facts.length > 0 && (
           <div className="card">
             <h2>Fact checks ({open.facts.length})</h2>
