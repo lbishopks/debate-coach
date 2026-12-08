@@ -2,37 +2,16 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { SignInButton, SignUpButton, UserButton, useAuth } from "@clerk/nextjs";
+import Link from "next/link";
+import { CopyCard, FactResult, Rich, type Fact } from "@/components/Cards";
 import { DeepgramListener, type Segment } from "@/lib/deepgram";
 import { DEFAULT_PREFS, LANGUAGES, LENGTHS, STYLES, STYLE_HELP, TONES, TONE_HELP, type Prefs, cleanPrefs } from "@/lib/prefs";
+import { type Debate, newDebateId, saveDebate } from "@/lib/history";
 
 type Comeback = { kind: string; text: string };
 type Batch = { id: number; items: Comeback[]; claim?: string };
 type Line = { t: number; text: string; speaker?: number };
-type Fact = { claim: string; verdict: string; key?: string; date?: string; why: string; sources: { title: string; url: string; age?: string }[] };
 
-/** Renders **bold** key words. */
-function Rich({ text }: { text: string }) {
-  return (
-    <>
-      {text.split(/(\*\*[^*]+\*\*)/g).map((p, i) =>
-        p.startsWith("**") && p.endsWith("**") ? <strong key={i}>{p.slice(2, -2)}</strong> : <span key={i}>{p}</span>
-      )}
-    </>
-  );
-}
-const plain = (t: string) => t.replace(/\*\*/g, "");
-
-/** "3 hours ago", "2 days ago", or the date. */
-function ago(s?: string) {
-  if (!s) return "";
-  const t = Date.parse(s);
-  if (Number.isNaN(t)) return s;
-  const h = (Date.now() - t) / 3.6e6;
-  if (h < 1) return "just now";
-  if (h < 24) return `${Math.round(h)}h ago`;
-  if (h < 24 * 30) return `${Math.round(h / 24)}d ago`;
-  return new Date(t).toLocaleDateString(undefined, { month: "short", year: "numeric" });
-}
 type Screen = "setup" | "live" | "prep" | "fact" | "style" | "plans";
 type Limits = { live: number; fact: number; prep: number };
 type PlanInfo = { id: string; name: string; priceCents: number; limits: Limits; blurb: string };
@@ -93,69 +72,6 @@ const hours = (min: number) => {
   return h && m ? `${h}h ${m}m` : h ? `${h}h` : `${m}m`;
 };
 const money = (cents: number) => (cents ? `$${(cents / 100).toFixed(2).replace(/\.00$/, "")}` : "$0");
-
-async function copy(text: string) {
-  try {
-    await navigator.clipboard.writeText(text);
-  } catch {
-    const ta = document.createElement("textarea");
-    ta.value = text;
-    document.body.appendChild(ta);
-    ta.select();
-    document.execCommand("copy");
-    ta.remove();
-  }
-}
-
-/** A comeback card: tap anywhere on it to copy. */
-function CopyCard({ kind, text, small, best, alt }: { kind?: string; text: string; small?: boolean; best?: boolean; alt?: boolean }) {
-  const [done, setDone] = useState(false);
-  return (
-    <button
-      className={`cb ${done ? "copied" : ""} ${small ? "small" : ""} ${best ? "best" : ""} ${alt ? "alt" : ""}`}
-      onClick={async () => {
-        await copy(plain(text));
-        setDone(true);
-        setTimeout(() => setDone(false), 1500);
-      }}
-    >
-      <span className="tap">{done ? "Copied ✓" : "Tap to copy"}</span>
-      {best && <span className="best-badge">★ BEST</span>}
-      {kind && <div className="kind">{alt ? `Backup · ${kind}` : kind}</div>}
-      <div className="text"><Rich text={text} /></div>
-    </button>
-  );
-}
-
-function verdictClass(v: string) {
-  if (v.startsWith("TRUE") || v.startsWith("MOSTLY TRUE")) return "v-good";
-  if (v.startsWith("FALSE") || v.startsWith("MOSTLY FALSE")) return "v-bad";
-  if (v.startsWith("MISLEADING")) return "v-warn";
-  return "v-none";
-}
-
-function FactResult({ fact }: { fact: Fact }) {
-  return (
-    <>
-      <div className={`verdict ${verdictClass(fact.verdict)}`}>{fact.verdict || "RESULT"}</div>
-      {fact.key && (
-        <div className="fact-key">
-          {fact.key}
-          {fact.date && <span>{fact.date}</span>}
-        </div>
-      )}
-      {fact.claim && <p className="hint" style={{ marginTop: 0 }}>Claim: {fact.claim}</p>}
-      <CopyCard text={fact.why} small />
-      {fact.sources.length > 0 && (
-        <div className="sources">
-          {fact.sources.map((s) => (
-            <a key={s.url} href={s.url} target="_blank" rel="noreferrer">↗ {s.title}{s.age ? <span className="age"> · {ago(s.age)}</span> : null}</a>
-          ))}
-        </div>
-      )}
-    </>
-  );
-}
 
 /** Tiny Markdown renderer for the prep sheet: headings, bullets, bold. */
 function Sheet({ md }: { md: string }) {
@@ -372,6 +288,7 @@ export default function Home() {
   const getComebacks = useCallback(
     async (transcript: string, warmup = false) => {
       if ((!transcript.trim() && !warmup) || busyRef.current) return;
+      const askedIn = debateRef.current?.id; // results belong to the debate that asked
       busyRef.current = true;
       if (transcript.trim()) setLiveBusy(true);
       setLiveErr("");
@@ -383,7 +300,9 @@ export default function Home() {
         }
         setDemo(Boolean(data.demo));
         if (transcript.trim()) {
-          setBatches((b) => [{ id: Date.now(), items: data.comebacks, claim: data.claim }, ...b].slice(0, 8));
+          const batch: Batch = { id: Date.now(), items: data.comebacks, claim: data.claim };
+          if (askedIn) ownerRef.current.set(batch, askedIn);
+          setBatches((b) => [batch, ...b].slice(0, 8));
           onTopicHeard(data.topic_now);
         }
       } catch (e) {
@@ -563,6 +482,7 @@ export default function Home() {
   const goLive = () => {
     if (me && me.limits.live <= 0) return showPlans("Live comebacks are on Mid and Premium. Pick a plan to go live.");
     if (me && liveLeft <= 0) return showPlans("You've used all your live hours this month. They reset on the 1st.");
+    startHistory();
     setScreen("live");
     if (supported) startListening();
     window.scrollTo({ top: 0 });
@@ -570,7 +490,19 @@ export default function Home() {
 
   const endDebate = () => {
     stopListening();
+    saveHistory();
+    debateRef.current = null;
     setScreen("setup");
+  };
+
+  // Typed words count as something the opponent said: shown in the transcript and saved in history.
+  const sendTyped = () => {
+    const text = typed.trim();
+    if (!text) return;
+    const t = Date.now();
+    lastSentRef.current = t;
+    setLines((l) => [...l, { t, text }].slice(-300));
+    getComebacks(text);
   };
 
   const comebacksNow = () => {
@@ -591,9 +523,12 @@ export default function Home() {
     setFactErr("");
     setFactUpgrade(false);
     setFact(null);
+    // Only checks started on the live screen are saved to that debate's history.
+    const askedIn = screen === "live" ? debateRef.current?.id : undefined;
     try {
       const data = await api<Fact>("/api/factcheck", { claim: text, prefs });
       setDemo(Boolean(data.demo));
+      if (askedIn) ownerRef.current.set(data, askedIn);
       setFact(data);
     } catch (e) {
       setFactErr((e as Error).message);
@@ -681,6 +616,87 @@ export default function Home() {
   const latest = batches[0];
   const earlier = batches.slice(1);
   const demoBadge = demo && <span className="badge">Demo: sample answers</span>;
+
+  // ----- History: record this debate so it can be reviewed later -----
+  const debateRef = useRef<Debate | null>(null);
+  const loggedRef = useRef<WeakSet<object>>(new WeakSet());
+  const ownerRef = useRef(new WeakMap<object, string>()); // which debate asked for each result
+
+  const startHistory = () => {
+    if (debateRef.current) return;
+    const now = Date.now();
+    debateRef.current = { id: newDebateId(), startedAt: now, endedAt: now, topic, side, me: mine, lines: [], comebacks: [], facts: [] };
+  };
+  const saveHistory = useCallback(() => {
+    const d = debateRef.current;
+    if (!d) return;
+    d.endedAt = Date.now();
+    saveDebate(d);
+  }, []);
+
+  useEffect(() => {
+    const d = debateRef.current;
+    if (!d) return;
+    for (const l of lines) {
+      if (loggedRef.current.has(l)) continue;
+      loggedRef.current.add(l);
+      d.lines.push({ t: l.t, text: l.text, speaker: l.speaker });
+    }
+  }, [lines]);
+
+  useEffect(() => {
+    const d = debateRef.current;
+    if (!d) return;
+    let added = false;
+    for (const b of [...batches].reverse()) {
+      if (loggedRef.current.has(b) || ownerRef.current.get(b) !== d.id) continue;
+      loggedRef.current.add(b);
+      d.comebacks.push({ t: b.id, items: b.items, claim: b.claim });
+      added = true;
+    }
+    if (added) saveHistory();
+  }, [batches, saveHistory]);
+
+  useEffect(() => {
+    const d = debateRef.current;
+    if (!d || !fact || loggedRef.current.has(fact) || ownerRef.current.get(fact) !== d.id) return;
+    loggedRef.current.add(fact);
+    d.facts.push({ t: Date.now(), claim: fact.claim || claim, verdict: fact.verdict, key: fact.key, date: fact.date, why: fact.why, sources: fact.sources });
+    saveHistory();
+  }, [fact, screen, claim, saveHistory]);
+
+  useEffect(() => {
+    const d = debateRef.current;
+    if (d) {
+      d.me = mine;
+      d.topic = topic;
+      d.side = side;
+    }
+  }, [mine, topic, side]);
+
+  // Save if the tab is closed or hidden mid-debate.
+  useEffect(() => {
+    const onHide = () => {
+      if (document.visibilityState === "hidden") saveHistory();
+    };
+    window.addEventListener("pagehide", saveHistory);
+    document.addEventListener("visibilitychange", onHide);
+    return () => {
+      window.removeEventListener("pagehide", saveHistory);
+      document.removeEventListener("visibilitychange", onHide);
+    };
+  }, [saveHistory]);
+
+  // First visit: show the 30-second demo before anything else.
+  const [showDemoTip, setShowDemoTip] = useState(false);
+  useEffect(() => {
+    if (localStorage.getItem("dc.seenDemo")) return;
+    if (localStorage.getItem("dc.history") || localStorage.getItem("dc.topic")) {
+      setShowDemoTip(true); // existing user: just offer it
+      return;
+    }
+    window.location.replace("/demo");
+  }, []);
 
   // ================= SCREENS =================
 
@@ -798,6 +814,11 @@ export default function Home() {
         <p className="sub">Set this once. Then tap Go live and put this device next to your phone.</p>
         {usageLine}
         {meErr && <p className="error">{meErr}</p>}
+        {showDemoTip && (
+          <Link className="demo-tip" href="/demo">
+            ▶ New here? Watch a 30-second demo
+          </Link>
+        )}
 
         <div className="card stack">
           <div>
@@ -847,6 +868,7 @@ export default function Home() {
         <button className="btn style-link" onClick={() => setScreen("style")}>
           🎯 My debate style <span>{prefs.tone} · {prefs.length} · {prefs.style}{prefs.language !== "English" ? ` · ${prefs.language}` : ""}</span>
         </button>
+        <Link className="btn hist-link" href="/history">🕘 Past debates</Link>
       </div>
     );
   }
@@ -1151,7 +1173,7 @@ export default function Home() {
                 placeholder="Or type what they said + Enter"
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && typed.trim()) {
-                    getComebacks(typed);
+                    sendTyped();
                     setTyped("");
                   }
                 }}
@@ -1173,7 +1195,7 @@ export default function Home() {
       <div className="dock">
         <div className="inner">
           <button className="btn" disabled={liveBusy || (lines.length === 0 && !typed.trim())}
-            onClick={() => { if (typed.trim()) { getComebacks(typed); setTyped(""); } else comebacksNow(); }}>
+            onClick={() => { if (typed.trim()) { sendTyped(); setTyped(""); } else comebacksNow(); }}>
             ⚡ Comebacks now
           </button>
           <button className="btn teal" disabled={factBusy || lines.length === 0} onClick={factFromLive}>
