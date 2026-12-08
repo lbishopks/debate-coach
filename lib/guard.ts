@@ -46,7 +46,7 @@ const WHAT: Record<Meter, string> = { live: "live help", fact: "fact checks", pr
  * For fact checks and prep: uses one from this month's allowance.
  * For live help: charges the live minutes used since the last live request (see chargeLive).
  */
-export async function allow(m: Meter): Promise<Who | NextResponse> {
+export async function allow(m: Meter, opts: { chargeTime?: boolean } = {}): Promise<Who | NextResponse> {
   const who = await whoIs();
   if (who instanceof NextResponse) return who;
   const { uid, plan } = who;
@@ -74,6 +74,8 @@ export async function allow(m: Meter): Promise<Who | NextResponse> {
       if (!(await rateLimit(`live:${uid}`, COMEBACKS_PER_MINUTE, 60))) {
         return deny("Slow down a little. Try again in a few seconds.", 429);
       }
+      // Background preloads (e.g. the playbook on the setup screen) don't use live minutes; their AI cost still counts.
+      if (opts.chargeTime === false) return who;
       const minutes = await chargeLive(uid, limit);
       if (minutes === null) return deny("You've used all your live hours this month.", 402, { upgrade: plan.id !== "premium" });
       // Count listening cost for every live minute when speaker-aware listening is switched on.

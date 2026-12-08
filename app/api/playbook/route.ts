@@ -69,7 +69,8 @@ export async function POST(req: Request) {
   if (!(await rateLimit(`pb:${who.uid}`, 15, 60))) {
     return NextResponse.json({ error: "Slow down a little." }, { status: 429 });
   }
-  const paid = await allow("live");
+  // Not charged as live minutes: it can run from the setup screen before the debate starts.
+  const paid = await allow("live", { chargeTime: false });
   if (paid instanceof NextResponse) return paid;
   try {
     const res = await getClient().messages.parse({

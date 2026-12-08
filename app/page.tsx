@@ -1781,7 +1781,7 @@ export default function Home() {
   // Their likely arguments are buttons; a tap shows the ready answer at once. "They replied" shows their
   // likely replies to that answer (fetched in the background while the answer is on screen).
   const card = trail.at(-1) ?? null;
-  const nextKey = (c: Card) => `${norm(c.they)}|${norm(plain(c.kill))}`;
+  const nextKey = (c: Card) => `${norm(topic)}|${norm(side)}|${norm(c.they)}|${norm(plain(c.kill))}`;
   const loadNext = (c: Card) => {
     if (!c.kill || c.streaming || c.err) return;
     const k = nextKey(c);
