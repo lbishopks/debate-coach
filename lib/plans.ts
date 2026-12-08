@@ -2,6 +2,13 @@
 // Prices are in cents (USD per month). If you change a price, the app creates the new Stripe
 // price on the next checkout and moves the plan over to it (existing subscribers keep their old price).
 
+// What things cost us (estimates, Dec 2026; real totals per feature are in Redis under
+// cost:feature:YYYY-MM:<name> and calls:feature:YYYY-MM:<name>):
+// - Live help: ~$0.26 per hour (listening ~$0.20 with silence skipped, comebacks ~$0.06). Was ~$0.41.
+// - Fact check: ~$0.07 when new, $0 when the same claim was checked in the last 6 hours.
+// - Prep sheet: ~$0.05 when new, $0 when the same topic + side was prepped in the last 3 days.
+// At these costs every plan stays profitable even at full use; the costCeiling cutoff is the safety net.
+
 export type PlanId = "free" | "mid" | "premium";
 export type Meter = "live" | "fact" | "prep";
 

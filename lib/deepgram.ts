@@ -40,6 +40,12 @@ export class DeepgramListener {
   private node: AudioWorkletNode | null = null;
   private wanted = false;
   private retries = 0;
+  // Silence skipping: Deepgram bills for the audio we send, so quiet stretches aren't sent.
+  private noise = 0.004; // running estimate of the room's background level
+  private lastLoud = 0;
+  private preroll: ArrayBuffer[] = [];
+  private keepAlive: ReturnType<typeof setInterval> | null = null;
+  private lastSent = 0;
 
   constructor(private h: Handlers) {}
 
@@ -54,11 +60,40 @@ export class DeepgramListener {
     await this.ctx.audioWorklet.addModule(url);
     const src = this.ctx.createMediaStreamSource(this.stream);
     this.node = new AudioWorkletNode(this.ctx, "pcm");
-    this.node.port.onmessage = (e) => {
-      if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(e.data as ArrayBuffer);
-    };
+    this.node.port.onmessage = (e) => this.onAudio(e.data as ArrayBuffer);
+    // Deepgram closes a stream after ~10 s without data, so ping it while we skip silence.
+    this.keepAlive = setInterval(() => {
+      if (this.ws?.readyState === WebSocket.OPEN && Date.now() - this.lastSent > 4000) {
+        this.ws.send(JSON.stringify({ type: "KeepAlive" }));
+        this.lastSent = Date.now();
+      }
+    }, 2000);
     src.connect(this.node);
     await this.connect();
+  }
+
+  /** Sends speech, skips silence. Keeps ~0.4 s before speech starts so no first word is cut. */
+  private onAudio(buf: ArrayBuffer) {
+    const pcm = new Int16Array(buf);
+    let sum = 0;
+    for (let i = 0; i < pcm.length; i++) sum += (pcm[i] / 0x8000) ** 2;
+    const level = Math.sqrt(sum / pcm.length);
+    const now = Date.now();
+    const loud = level > Math.max(0.006, this.noise * 2.5);
+    if (loud) this.lastLoud = now;
+    else this.noise = this.noise * 0.97 + level * 0.03; // learn the quiet level only from quiet audio
+    // Keep sending for 1.5 s after the last sound, so endings and short pauses are heard.
+    const speaking = now - this.lastLoud < 1500;
+    if (this.ws?.readyState !== WebSocket.OPEN) return;
+    if (!speaking) {
+      this.preroll.push(buf);
+      if (this.preroll.length > 5) this.preroll.shift();
+      return;
+    }
+    for (const b of this.preroll) this.ws.send(b);
+    this.preroll = [];
+    this.ws.send(buf);
+    this.lastSent = now;
   }
 
   private async connect() {
@@ -130,6 +165,9 @@ export class DeepgramListener {
     } catch {
       /* ignore */
     }
+    if (this.keepAlive) clearInterval(this.keepAlive);
+    this.keepAlive = null;
+    this.preroll = [];
     this.node?.disconnect();
     this.stream?.getTracks().forEach((t) => t.stop());
     this.ctx?.close().catch(() => {});

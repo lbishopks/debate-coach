@@ -105,11 +105,23 @@ export async function freeUseByIp(ip: string, m: Meter, max: number) {
   return true;
 }
 
-/** Records what a request really cost us, per user and for the whole app. */
-export async function addCost(uid: string, dollars: number) {
+/**
+ * Records what a request really cost us, per user and for the whole app.
+ * With a feature name it also keeps a monthly total and call count per feature
+ * (cost:feature:YYYY-MM:<name>, calls:feature:YYYY-MM:<name>), to see what each feature really costs.
+ */
+export async function addCost(uid: string, dollars: number, feature?: string) {
   const micros = Math.max(0, Math.round(dollars * 1e6));
-  if (!micros) return;
   const r = redis();
+  if (feature) {
+    const f = r.pipeline();
+    f.incrby(`cost:feature:${month()}:${feature}`, micros);
+    f.incr(`calls:feature:${month()}:${feature}`);
+    f.expire(`cost:feature:${month()}:${feature}`, KEEP * 3);
+    f.expire(`calls:feature:${month()}:${feature}`, KEEP * 3);
+    await f.exec();
+  }
+  if (!micros) return;
   const p = r.pipeline();
   p.incrby(costKey(uid), micros);
   p.expire(costKey(uid), KEEP);

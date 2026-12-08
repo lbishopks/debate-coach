@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { SMART_MODEL, clip, costOf, errorResponse, getClient, isDemo } from "@/lib/server";
 import { allow } from "@/lib/guard";
 import { addCost, refund } from "@/lib/store";
+import { HOURS, answerKey, getAnswer, normalize, saveAnswer, withoutDate } from "@/lib/aicache";
 
 export const maxDuration = 60;
 
@@ -33,6 +34,16 @@ export async function POST(req: Request) {
     });
   }
 
+  const system = `${SYSTEM}\nToday is ${new Date().toDateString()}. Use the most recent facts you know, put the year in brackets after each number or fact (e.g. "[2025]"), and say "check for newer data" if it may be outdated.`;
+  const content = `Topic: ${topic}\nMy side: ${side || "(not given)"}${notes ? `\n\nNotes or a clip transcript to review:\n"""${notes}"""` : ""}`;
+  // Popular topics get prepped again and again: reuse a sheet made for the same topic, side and notes.
+  const key = answerKey("prep", withoutDate(system), normalize(content));
+  const known = await getAnswer<{ sheet: string }>(key);
+  if (known?.sheet) {
+    await addCost(who.uid, 0, "prep-reused").catch(console.error);
+    return NextResponse.json({ sheet: known.sheet, reused: true });
+  }
+
   try {
     const res = await getClient().beta.messages.create({
       model: SMART_MODEL,
@@ -40,20 +51,16 @@ export async function POST(req: Request) {
       betas: ["server-side-fallback-2026-07-01"],
       fallbacks: "default",
       output_config: { effort: "medium" },
-      system: `${SYSTEM}\nToday is ${new Date().toDateString()}. Use the most recent facts you know, put the year in brackets after each number or fact (e.g. "[2025]"), and say "check for newer data" if it may be outdated.`,
-      messages: [
-        {
-          role: "user",
-          content: `Topic: ${topic}\nMy side: ${side || "(not given)"}${notes ? `\n\nNotes or a clip transcript to review:\n"""${notes}"""` : ""}`,
-        },
-      ],
+      system,
+      messages: [{ role: "user", content }],
     });
-    await addCost(who.uid, costOf(res.model, res.usage)).catch(console.error);
+    await addCost(who.uid, costOf(res.model, res.usage), "prep").catch(console.error);
     if (res.stop_reason === "refusal") {
       await refund(who.uid, "prep").catch(console.error);
       return NextResponse.json({ error: "The AI couldn't prepare that topic." }, { status: 422 });
     }
     const sheet = res.content.map((b) => (b.type === "text" ? b.text : "")).join("");
+    if (sheet.trim() && res.stop_reason === "end_turn") await saveAnswer(key, { sheet }, 3 * 24 * HOURS);
     return NextResponse.json({ sheet });
   } catch (err) {
     await refund(who.uid, "prep").catch(console.error);
