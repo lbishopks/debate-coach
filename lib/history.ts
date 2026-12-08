@@ -25,6 +25,9 @@ export type HistAsk = {
   sources: { title: string; url: string }[];
 };
 
+/** The AI's review of a live debate, made when it ends. */
+export type HistScorecard = { grade: string; verdict: string; worked: string[]; missed: string[]; next_time: string[] };
+
 export type Debate = {
   id: string;
   kind?: DebateKind; // missing = "live" (saved before fact checks and prep were kept)
@@ -40,6 +43,7 @@ export type Debate = {
   notes?: string; // what the user typed for the prep sheet
   pins?: string[]; // arguments pinned during the debate
   asks?: HistAsk[]; // questions and arguments typed during the debate
+  scorecard?: HistScorecard; // post-debate review
 };
 
 export const MAX_LINES = 1500;
@@ -192,6 +196,13 @@ export function debateAsText(d: Debate) {
   if (d.prep) {
     if (d.notes) out.push("", `Notes: ${d.notes}`);
     out.push("", "PREP SHEET", d.prep.replace(/\*\*/g, ""));
+  }
+  if (d.scorecard) {
+    const c = d.scorecard;
+    out.push("", `SCORECARD: ${c.grade}`, c.verdict);
+    for (const x of c.worked) out.push(`+ ${x}`);
+    for (const x of c.missed) out.push(`- Missed: ${x}`);
+    for (const x of c.next_time) out.push(`> Next time: ${x.replace(/\*\*/g, "")}`);
   }
   if (d.lines.length) out.push("", "TRANSCRIPT");
   let prev: number | undefined | null = null;

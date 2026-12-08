@@ -132,3 +132,36 @@ export function Sheet({ md }: { md: string }) {
   flush();
   return <div className="sheet">{out}</div>;
 }
+
+export type ScorecardData = { grade: string; verdict: string; worked: string[]; missed: string[]; next_time: string[] };
+
+/** Post-debate scorecard: grade, verdict, what worked, what was missed, lines for next time. */
+export function ScorecardView({ card }: { card: ScorecardData }) {
+  const g = card.grade.charAt(0);
+  return (
+    <div className="scorecard">
+      <div className="sc-top">
+        <span className={`sc-grade g-${g === "A" || g === "B" ? "good" : g === "C" ? "mid" : "bad"}`}>{card.grade}</span>
+        <p className="sc-verdict">{card.verdict}</p>
+      </div>
+      {card.worked.length > 0 && (
+        <>
+          <h3>✅ What worked</h3>
+          <ul>{card.worked.map((x, i) => <li key={i}>{x}</li>)}</ul>
+        </>
+      )}
+      {card.missed.length > 0 && (
+        <>
+          <h3>🎯 What you missed</h3>
+          <ul>{card.missed.map((x, i) => <li key={i}>{x}</li>)}</ul>
+        </>
+      )}
+      {card.next_time.length > 0 && (
+        <>
+          <h3>💬 Say this next time</h3>
+          {card.next_time.map((x, i) => <CopyCard key={i} text={x} small label="Next time" />)}
+        </>
+      )}
+    </div>
+  );
+}

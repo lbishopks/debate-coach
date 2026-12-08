@@ -88,6 +88,11 @@ export function cleanDebate(raw: unknown): Debate | null {
       };
     }),
   };
+  const sc = obj(r.scorecard);
+  if (typeof sc.grade === "string" && sc.grade) {
+    const list = (v: unknown) => arr(v).slice(0, 3).map((x) => clip(x, 300)).filter(Boolean);
+    d.scorecard = { grade: clip(sc.grade, 3), verdict: clip(sc.verdict, 300), worked: list(sc.worked), missed: list(sc.missed), next_time: list(sc.next_time) };
+  }
   if (!d.lines.length && !d.comebacks.length && !d.facts.length && !d.prep && !d.asks?.length) return null;
   return d;
 }
