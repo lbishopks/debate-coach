@@ -376,3 +376,5 @@ textarea.beliefs { min-height: 70px; }
 .sc-grade.g-mid { background: rgba(245,177,61,.18); color: var(--warn); }
 .sc-grade.g-bad { background: rgba(255,90,90,.18); color: var(--accent); }
 .sc-verdict { margin: 0; font-weight: 600; line-height: 1.4; }
+.big-auto { display: block; max-width: 900px; margin: 14px auto 0; }
+.mode-switch .big-btn { border-color: var(--accent2); color: var(--accent2); }
