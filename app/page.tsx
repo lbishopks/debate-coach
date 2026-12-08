@@ -196,7 +196,10 @@ export default function Home() {
   const recRef = useRef<Recognizer>(null);
   const wantRef = useRef(false);
   const linesRef = useRef<Line[]>([]);
-  const lastSentRef = useRef(0);
+  const lastSentRef = useRef(0); // time of the newest line already sent to the AI
+  const lastCallRef = useRef(0);
+  const pendingRef = useRef(false);
+  const sendFreshRef = useRef<() => void>(() => {});
   const busyRef = useRef(false);
   const wakeRef = useRef<WakeLockSentinel | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -326,26 +329,52 @@ export default function Home() {
       } finally {
         busyRef.current = false;
         setLiveBusy(false);
+        if (pendingRef.current) {
+          pendingRef.current = false;
+          setTimeout(() => sendFreshRef.current(), 0);
+        }
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [topic, side, prefsRaw]
   );
 
-  // Every N seconds, if new speech came in, ask for comebacks.
+  // Sends everything said since the last request (plus some context before it), so nothing is skipped.
+  // If a request is still running, it waits and sends right after it finishes.
+  const sendFresh = useCallback(() => {
+    if (busyRef.current) {
+      pendingRef.current = true;
+      return;
+    }
+    const mine = meRef.current;
+    const others = mine === null ? linesRef.current : linesRef.current.filter((l) => l.speaker !== mine);
+    const newest = others.at(-1)?.t ?? 0;
+    if (newest <= lastSentRef.current) return;
+    const ms = Math.min(5 * 60_000, Math.max(WINDOW_MS, Date.now() - lastSentRef.current + 20_000));
+    lastSentRef.current = newest;
+    lastCallRef.current = Date.now();
+    getComebacks(recentText(ms));
+  }, [getComebacks, recentText]);
+  useEffect(() => {
+    sendFreshRef.current = sendFresh;
+  }, [sendFresh]);
+
+  // Answer as soon as the other side pauses (about 1 second of quiet), not only on the timer.
   useEffect(() => {
     if (!listening) return;
-    const id = setInterval(() => {
-      const mine = meRef.current;
-      const others = mine === null ? linesRef.current : linesRef.current.filter((l) => l.speaker !== mine);
-      const newest = others.at(-1)?.t ?? 0;
-      if (newest > lastSentRef.current) {
-        lastSentRef.current = newest;
-        getComebacks(recentText());
-      }
-    }, Math.max(5, Number(every) || 15) * 1000);
+    const last = lines.at(-1);
+    if (!last || (meRef.current !== null && last.speaker === meRef.current)) return;
+    const gap = Math.max(1200, 4000 - (Date.now() - lastCallRef.current)); // at most one call every ~4 s
+    const id = setTimeout(sendFresh, gap);
+    return () => clearTimeout(id);
+  }, [lines, listening, sendFresh]);
+
+  // Safety net: every N seconds, send anything new that hasn't been answered yet.
+  useEffect(() => {
+    if (!listening) return;
+    const id = setInterval(sendFresh, Math.max(5, Number(every) || 15) * 1000);
     return () => clearInterval(id);
-  }, [listening, every, getComebacks, recentText]);
+  }, [listening, every, sendFresh]);
 
   // While listening, use one minute of live time each minute. Stops when time runs out.
   const stopListeningRef = useRef<() => void>(() => {});
@@ -516,8 +545,13 @@ export default function Home() {
     const text = typed.trim();
     if (!text) return;
     const t = Date.now();
-    lastSentRef.current = t;
     setLines((l) => [...l, { t, text }].slice(-300));
+    if (busyRef.current) {
+      pendingRef.current = true; // sent right after the current answer arrives
+      return;
+    }
+    lastSentRef.current = t;
+    lastCallRef.current = t;
     getComebacks(text);
   };
 
