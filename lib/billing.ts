@@ -37,6 +37,7 @@ export async function getPlan(uid: string, fresh = false): Promise<PlanId> {
     if (cached && cached in PLANS) return cached as PlanId;
   }
   let plan: PlanId = "free";
+  let endsAt: number | null = null;
   const customer = await getCustomerId(uid);
   if (customer) {
     const subs = await stripe().subscriptions.list({ customer, status: "all", limit: 20 });
@@ -45,11 +46,17 @@ export async function getPlan(uid: string, fresh = false): Promise<PlanId> {
       if (!["active", "trialing", "past_due"].includes(s.status)) continue;
       for (const item of s.items.data) {
         const found = PAID.find((p) => item.price.lookup_key === lookupKey(p));
-        if (found && (plan === "free" || found === "premium")) plan = found;
+        if (found && (plan === "free" || found === "premium")) {
+          plan = found;
+          // Cancelled here or in Stripe's billing page: remember when it stops.
+          endsAt = s.cancel_at ? s.cancel_at * 1000 : s.cancel_at_period_end ? item.current_period_end * 1000 : null;
+        }
       }
     }
   }
   await r.set(planKey(uid), plan, { ex: PLAN_CACHE_SEC });
+  if (endsAt) await r.set(`plan:ends:${uid}`, endsAt, { ex: PLAN_CACHE_SEC * 2 });
+  else await r.del(`plan:ends:${uid}`);
   return plan;
 }
 
@@ -107,4 +114,63 @@ export async function portalConfig(): Promise<string> {
     },
   });
   return cfg.id;
+}
+
+const endsKey = (uid: string) => `plan:ends:${uid}`;
+
+/** When a cancelled paid plan stops (ms since epoch), or null if it isn't ending. */
+export async function planEndsAt(uid: string): Promise<number | null> {
+  return (await redis().get<number>(endsKey(uid))) ?? null;
+}
+
+/** The user's live Debate Coach subscription and its plan item, if any. */
+async function currentSub(uid: string) {
+  const customer = await getCustomerId(uid);
+  if (!customer) return null;
+  const subs = await stripe().subscriptions.list({ customer, status: "all", limit: 20 });
+  for (const s of subs.data) {
+    if (!["active", "trialing", "past_due"].includes(s.status)) continue;
+    const item = s.items.data.find((i) => PAID.some((p) => i.price.lookup_key === lookupKey(p)));
+    if (item) return { sub: s, item };
+  }
+  return null;
+}
+
+/**
+ * Switches a paying user's plan right inside the app.
+ * Paid -> other paid: changes the price now; Stripe bills or credits the difference.
+ * Paid -> free: cancels at the end of the period they already paid for.
+ * Picking their current plan again undoes a pending cancel.
+ */
+export async function changePlan(uid: string, to: PlanId) {
+  const found = await currentSub(uid);
+  if (!found) throw new Error("NO_SUBSCRIPTION");
+  const { sub, item } = found;
+  const s = stripe();
+  const r = redis();
+  if (to === "free") {
+    const updated = await s.subscriptions.update(sub.id, { cancel_at_period_end: true });
+    const end = (updated.cancel_at ?? item.current_period_end) * 1000;
+    await r.set(endsKey(uid), end);
+  } else {
+    const price = await priceFor(to);
+    if (sub.cancel_at_period_end || sub.cancel_at) {
+      await s.subscriptions.update(sub.id, { cancel_at_period_end: false });
+      await r.del(endsKey(uid));
+    }
+    if (item.price.id !== price) {
+      // The new price only applies once the difference is paid. If the card fails or
+      // needs confirming, Stripe keeps the old plan and we tell the user.
+      const updated = await s.subscriptions.update(sub.id, {
+        items: [{ id: item.id, price }],
+        proration_behavior: "always_invoice",
+        payment_behavior: "pending_if_incomplete",
+      });
+      if (updated.pending_update) {
+        await getPlan(uid, true);
+        throw new Error("PAYMENT_NEEDED");
+      }
+    }
+  }
+  return getPlan(uid, true);
 }

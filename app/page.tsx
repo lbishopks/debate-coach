@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { SignInButton, SignUpButton, UserButton, useAuth } from "@clerk/nextjs";
+import { SignInButton, SignUpButton, UserButton, useAuth, useClerk } from "@clerk/nextjs";
 import Link from "next/link";
 import { CopyCard, FactResult, Rich, type Fact } from "@/components/Cards";
 import { FeedbackProvider, Vote } from "@/components/Feedback";
@@ -17,7 +17,7 @@ type Line = { t: number; text: string; speaker?: number };
 type Screen = "setup" | "live" | "prep" | "fact" | "style" | "plans";
 type Limits = { live: number; fact: number; prep: number };
 type PlanInfo = { id: string; name: string; priceCents: number; limits: Limits; blurb: string };
-type Me = { plan: string; used: Limits; limits: Limits; paused: boolean; billing: boolean; plans: PlanInfo[] };
+type Me = { plan: string; used: Limits; limits: Limits; paused: boolean; billing: boolean; endsAt?: number | null; plans: PlanInfo[] };
 
 // The browser's built-in speech recognition (Chrome, Edge, Safari). Typed loosely on purpose.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -107,6 +107,7 @@ function Sheet({ md }: { md: string }) {
 
 export default function Home() {
   const { isLoaded, isSignedIn } = useAuth();
+  const clerk = useClerk();
   const [screen, setScreen] = useState<Screen>("setup");
   const [me, setMeInfo] = useState<Me | null>(null);
   const [meErr, setMeErr] = useState("");
@@ -256,6 +257,42 @@ export default function Home() {
     (back === "done" ? api("/api/billing/sync").catch(() => {}) : Promise.resolve()).then(refreshMe);
   }, [isSignedIn, refreshMe]);
 
+  // ----- Bookmarked subjects (saved to the account; kept in this browser too for instant start) -----
+  type Star = { topic: string; side: string };
+  const [starsRaw, setStarsRaw] = useSaved("dc.stars", "[]");
+  const stars: Star[] = (() => {
+    try {
+      const v = JSON.parse(starsRaw);
+      return Array.isArray(v) ? v : [];
+    } catch {
+      return [];
+    }
+  })();
+  useEffect(() => {
+    if (!isSignedIn) return;
+    fetch("/api/bookmarks")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d && Array.isArray(d.items)) setStarsRaw(JSON.stringify(d.items));
+      })
+      .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isSignedIn]);
+  const isStarred = (t: string) => stars.some((s) => s.topic.trim().toLowerCase() === t.trim().toLowerCase());
+  const toggleStar = (t: string, sd: string) => {
+    t = t.trim();
+    if (!t) return;
+    const next = isStarred(t) ? stars.filter((s) => s.topic.trim().toLowerCase() !== t.toLowerCase()) : [{ topic: t, side: sd.trim() }, ...stars].slice(0, 30);
+    setStarsRaw(JSON.stringify(next));
+    fetch("/api/bookmarks", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ items: next }) }).catch(() => {});
+  };
+  const starBtn = (t: string, sd: string) =>
+    t.trim() ? (
+      <button type="button" className={`star-btn ${isStarred(t) ? "on" : ""}`} onClick={() => toggleStar(t, sd)} title={isStarred(t) ? "Remove bookmark" : "Bookmark this subject"} aria-pressed={isStarred(t)}>
+        {isStarred(t) ? "★" : "☆"}
+      </button>
+    ) : null;
+
   const openBilling = async (plan?: string) => {
     setBillingBusy(plan || "portal");
     setPlanNote("");
@@ -264,6 +301,22 @@ export default function Home() {
       window.location.href = d.url;
     } catch (e) {
       setPlanNote((e as Error).message);
+      setBillingBusy("");
+    }
+  };
+
+  /** Someone who already pays switches plan (or moves to Free) without leaving the app. */
+  const changePlan = async (plan: string) => {
+    setBillingBusy(plan);
+    setPlanNote("");
+    try {
+      await api("/api/billing/change", { plan });
+      setPickedPlan("");
+      await refreshMe();
+      setPlanNote("");
+    } catch (e) {
+      setPlanNote((e as Error).message);
+    } finally {
       setBillingBusy("");
     }
   };
@@ -602,6 +655,65 @@ export default function Home() {
     }
   };
 
+  // ----- Say the claim out loud (Fact check screen) -----
+  const [dictating, setDictating] = useState(false);
+  const [dictInterim, setDictInterim] = useState("");
+  const dictRef = useRef<Recognizer | null>(null);
+  const LANG_CODES: Record<string, string> = { English: "en-US", Spanish: "es-ES", Portuguese: "pt-BR", French: "fr-FR", Arabic: "ar-SA", Hindi: "hi-IN", German: "de-DE" };
+  const [canDictate, setCanDictate] = useState(true);
+  useEffect(() => {
+    const w = window as unknown as Record<string, unknown>;
+    setCanDictate(Boolean(w.SpeechRecognition || w.webkitSpeechRecognition));
+  }, []);
+  const stopDictation = () => {
+    dictRef.current?.stop();
+    dictRef.current = null;
+    setDictating(false);
+    setDictInterim("");
+  };
+  const toggleDictation = () => {
+    if (dictating) return stopDictation();
+    const w = window as unknown as Record<string, new () => Recognizer>;
+    const SR = w.SpeechRecognition || w.webkitSpeechRecognition;
+    if (!SR) return;
+    const rec = new SR();
+    rec.continuous = true;
+    rec.interimResults = true;
+    rec.lang = LANG_CODES[prefs.language] ?? "en-US";
+    rec.onresult = (ev: Recognizer) => {
+      let live = "";
+      for (let i = ev.resultIndex; i < ev.results.length; i++) {
+        const r = ev.results[i];
+        if (r.isFinal) {
+          const text = r[0].transcript.trim();
+          if (text) setClaim((c) => (c.trim() ? c.trim() + " " : "") + text);
+        } else live += r[0].transcript;
+      }
+      setDictInterim(live);
+    };
+    rec.onerror = (ev: Recognizer) => {
+      if (ev.error === "not-allowed" || ev.error === "service-not-allowed") {
+        setFactErr("Microphone blocked. Allow mic access for this site in your browser settings, then tap the mic again.");
+      }
+      stopDictation();
+    };
+    rec.onend = () => { setDictating(false); setDictInterim(""); dictRef.current = null; };
+    setFactErr("");
+    dictRef.current = rec;
+    rec.start();
+    setDictating(true);
+  };
+
+  // Leaving the Fact check screen turns the mic off.
+  useEffect(() => {
+    if (screen !== "fact" && dictRef.current) {
+      dictRef.current.stop();
+      dictRef.current = null;
+      setDictating(false);
+      setDictInterim("");
+    }
+  }, [screen]);
+
   // Checks the last ~30 seconds of what it heard, and shows the answer right on the live screen.
   const factFromLive = () => {
     const text =
@@ -823,9 +935,9 @@ export default function Home() {
         <header>
           <div className="logo">Debate<span>Coach</span></div>
         </header>
-        <h1 className="screen-title">Win your TikTok debates</h1>
+        <h1 className="screen-title">Win your live debates</h1>
         <p className="sub">
-          Live comebacks while you debate, instant fact checks with sources, and prep sheets before you go live.
+          Live comebacks while you debate, instant fact checks with sources, and prep sheets before you go live. Works for TikTok, YouTube, Twitch, X Spaces, Discord, podcasts or in person.
         </p>
         <div className="card stack">
           <SignUpButton mode="modal">
@@ -855,7 +967,13 @@ export default function Home() {
         <div className="plans">
           {(me?.plans ?? []).map((p) => {
             const current = me?.plan === p.id;
-            const canPick = p.priceCents > 0 && !current && Boolean(me?.billing) && !billingBusy;
+            const paying = Boolean(me && me.plan !== "free");
+            const ending = Boolean(me?.endsAt);
+            // Free users pick a paid plan. Paying users can pick any other plan, incl. Free,
+            // or their own plan again to undo a pending cancel.
+            const canPick =
+              Boolean(me?.billing) && !billingBusy &&
+              (paying ? (!current || ending) && !(p.id === "free" && ending) : p.priceCents > 0 && !current);
             const picked = pickedPlan === p.id;
             return (
               <button
@@ -874,26 +992,37 @@ export default function Home() {
                   <li>{p.limits.fact} fact checks</li>
                   <li>{p.limits.prep} prep sheets</li>
                 </ul>
-                {current ? <span className="badge">Your plan</span> : canPick ? <span className="pick">{picked ? "✓ Selected" : "Tap to select"}</span> : null}
+                {current && !canPick ? <span className="badge">{ending && me?.endsAt ? `Your plan until ${new Date(me.endsAt).toLocaleDateString()}` : "Your plan"}</span> : canPick ? <span className="pick">{picked ? "✓ Selected" : "Tap to select"}</span> : null}
               </button>
             );
           })}
         </div>
         {(() => {
           const chosen = me?.plans.find((p) => p.id === pickedPlan);
-          if (!chosen) return me && me.plan === "free" ? <p className="hint">Tap a plan to select it. Tap again to unselect.</p> : null;
+          if (!chosen) return me ? <p className="hint">Tap a plan to select it. Tap again to unselect.</p> : null;
+          const paying = me?.plan !== "free";
+          const label = !paying
+            ? `Continue with ${chosen.name} · ${money(chosen.priceCents)}/month`
+            : chosen.id === me?.plan
+              ? `Keep ${chosen.name}`
+              : chosen.id === "free"
+                ? "Move to Free when this month ends"
+                : `Switch to ${chosen.name} · ${money(chosen.priceCents)}/month`;
           return (
             <div className="plan-go">
-              <button className="btn big primary" disabled={Boolean(billingBusy)} onClick={() => openBilling(chosen.id)}>
-                {billingBusy ? "Opening…" : `${me?.plan === "free" ? "Continue with" : "Switch to"} ${chosen.name} · ${money(chosen.priceCents)}/month`}
+              <button className="btn big primary" disabled={Boolean(billingBusy)} onClick={() => (paying ? changePlan(chosen.id) : openBilling(chosen.id))}>
+                {billingBusy ? (paying ? "Saving…" : "Opening…") : label}
               </button>
+              {paying && chosen.id !== "free" && chosen.id !== me?.plan && (
+                <p className="hint">Takes effect now. Stripe charges or credits the difference for the rest of the month.</p>
+              )}
               <button className="link" disabled={Boolean(billingBusy)} onClick={() => setPickedPlan("")}>Change plan</button>
             </div>
           );
         })()}
         {me && me.plan !== "free" && (
           <button className="btn" disabled={Boolean(billingBusy)} onClick={() => openBilling()}>
-            {billingBusy === "portal" ? "Opening…" : "Manage billing, change card or cancel"}
+            {billingBusy === "portal" ? "Opening…" : "Change card or see invoices"}
           </button>
         )}
       </div>
@@ -921,12 +1050,19 @@ export default function Home() {
         <div className="card stack">
           <div>
             <label>Topic</label>
-            <input value={topic} onChange={(e) => setTopic(e.target.value)} placeholder="Type any topic, or pick one below" />
+            <div className="topic-input">
+              <input value={topic} onChange={(e) => setTopic(e.target.value)} placeholder="Type any topic, or pick one below" />
+              {starBtn(topic, side)}
+            </div>
             <div className="chips">
-              {SUGGESTED.map((t) => (
+              {stars.map((st) => (
+                <button key={"★" + st.topic} className={`chip starred ${topic === st.topic ? "on" : ""}`} onClick={() => { setTopic(st.topic); if (st.side) setSide(st.side); }}>★ {st.topic}</button>
+              ))}
+              {SUGGESTED.filter((t) => !isStarred(t)).map((t) => (
                 <button key={t} className={`chip ${topic === t ? "on" : ""}`} onClick={() => setTopic(t)}>{t}</button>
               ))}
             </div>
+            {stars.length === 0 && topic.trim() && <p className="hint" style={{ margin: "6px 0 0" }}>Tap ☆ to bookmark this subject for one-tap access.</p>}
           </div>
           <div>
             <label>Your side</label>
@@ -968,6 +1104,14 @@ export default function Home() {
           🎯 My debate style <span>{prefs.tone} · {prefs.length} · {prefs.style}{prefs.language !== "English" ? ` · ${prefs.language}` : ""}</span>
         </button>
         <Link className="btn hist-link" href="/history">🕘 Past debates</Link>
+        <div className="row account-row">
+          <button className="btn" onClick={() => clerk.openUserProfile()}>👤 My account</button>
+          <button className="btn" onClick={() => showPlans()}>💳 Plan &amp; billing</button>
+        </div>
+        <p className="hint" style={{ textAlign: "center" }}>
+          Name, email, password and photo are in My account.{" "}
+          <button className="link" onClick={() => clerk.signOut({ redirectUrl: "/" })}>Log out</button>
+        </p>
       </div>
     );
   }
@@ -1077,10 +1221,18 @@ export default function Home() {
           {demoBadge}
         </header>
         <h1 className="screen-title">Fact check</h1>
-        <p className="sub">Paste or type a claim. You get a verdict, a line to say, and sources.</p>
+        <p className="sub">Say, paste or type a claim. You get a verdict, a line to say, and sources.</p>
         <div className="card stack">
           <textarea placeholder="e.g. Most wars in history were caused by religion" value={claim} onChange={(e) => setClaim(e.target.value)} />
-          <button className="btn teal big" disabled={factBusy || !claim.trim()} onClick={() => runFact(claim)}>
+          {dictating && <p className="hint" style={{ margin: 0 }}>🎙️ Listening… {dictInterim && <i>{dictInterim}</i>}</p>}
+          {canDictate ? (
+            <button className={`btn big ${dictating ? "primary" : ""}`} onClick={toggleDictation}>
+              {dictating ? "■ Stop mic" : "🎙️ Say it instead"}
+            </button>
+          ) : (
+            <p className="hint" style={{ margin: 0 }}>To speak the claim, use Chrome or Safari.</p>
+          )}
+          <button className="btn teal big" disabled={factBusy || !claim.trim()} onClick={() => { stopDictation(); runFact(claim); }}>
             {factBusy ? "Checking…" : "Check it"}
           </button>
           {factErr && <div className="error">{factErr}</div>}
@@ -1105,6 +1257,7 @@ export default function Home() {
             {side ? `You: ${side} · ` : ""}✎ change topic{me && me.limits.live > 0 ? ` · ${hours(Math.max(0, liveLeft))} left` : ""}
           </span>
         </button>
+        {starBtn(topic, side)}
         {supported && (
           <button
             className={`listen-btn ${listening ? "on" : ""}`}
@@ -1133,8 +1286,13 @@ export default function Home() {
             <button type="button" className="x" onClick={() => setQuickTopic(null)}>×</button>
           </form>
         )}
+        {stars
+          .filter((st) => norm(st.topic) !== norm(topic))
+          .map((st) => (
+            <button key={"★" + st.topic} className="chip starred" onClick={() => switchTopic(st.topic, st.side || undefined)}>★ {st.topic}</button>
+          ))}
         {[...recent.map((r) => r.topic), ...SUGGESTED]
-          .filter((t, i, a) => norm(t) !== norm(topic) && a.findIndex((x) => norm(x) === norm(t)) === i)
+          .filter((t, i, a) => norm(t) !== norm(topic) && !isStarred(t) && a.findIndex((x) => norm(x) === norm(t)) === i)
           .map((t) => (
             <button key={t} className="chip" onClick={() => switchTopic(t)}>{t}</button>
           ))}

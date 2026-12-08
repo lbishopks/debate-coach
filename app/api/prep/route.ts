@@ -5,7 +5,7 @@ import { addCost, refund } from "@/lib/store";
 
 export const maxDuration = 60;
 
-const SYSTEM = `You are a debate coach preparing someone for a live TikTok debate on politics or religion.
+const SYSTEM = `You are a debate coach preparing someone for a live debate (on TikTok, YouTube, Twitch, X Spaces, a podcast or in person) on politics or religion.
 Write a short, scannable prep sheet in Markdown with these sections:
 ## Opening (30 seconds)
 ## Your 3 strongest points

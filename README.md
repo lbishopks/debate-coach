@@ -1,6 +1,6 @@
 # Debate Coach
 
-AI help for TikTok debaters. Works in a web browser on a computer, tablet or phone.
+AI help for live debaters: TikTok, YouTube, Twitch, X Spaces, Discord, podcasts or in person. Works in a web browser on a computer, tablet or phone.
 
 ## What it does
 - **Live**: tap Start, put the device next to your streaming phone. It listens, and every 15 seconds (you can pick 10 to 30) it shows 3 short comebacks with Copy buttons. You can also type what the opponent said.
