@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { SignInButton } from "@clerk/nextjs";
-import { CopyCard, FactResult, Sheet, copyText } from "@/components/Cards";
+import { CopyCard, FactResult, ScorecardView, Sheet, copyText } from "@/components/Cards";
 import {
   type Debate,
   type DebateSummary,
@@ -130,6 +130,13 @@ export default function HistoryPage() {
             location.hash = "";
           }}>🗑 Delete</button>
         </div>
+
+        {open.scorecard && (
+          <div className="card">
+            <h2>Scorecard</h2>
+            <ScorecardView card={open.scorecard} />
+          </div>
+        )}
 
         {open.prep && (
           <div className="card">
