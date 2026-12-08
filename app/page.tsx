@@ -487,8 +487,11 @@ export default function Home() {
     }
   };
 
+  // Bumped on every stop, so a start still waiting on the network knows it was cancelled.
+  const startGenRef = useRef(0);
   const startListening = async () => {
     if (wantRef.current) return;
+    const gen = startGenRef.current;
     const fetchToken = async (): Promise<string | null> => {
       try {
         const r = await fetch("/api/stt-token", { method: "POST" });
@@ -510,6 +513,11 @@ export default function Home() {
         audioCtx?.close().catch(() => {});
       }
     }
+    if (gen !== startGenRef.current) {
+      // Stopped (e.g. the mic button was let go) while we were getting ready.
+      audioCtx?.close().catch(() => {});
+      return;
+    }
     if (dgAvailable && firstToken) {
       wantRef.current = true;
       lastSentRef.current = Date.now();
@@ -530,6 +538,7 @@ export default function Home() {
       dgRef.current = dg;
       try {
         await dg.start(audioCtx!);
+        if (gen !== startGenRef.current) return void dg.stop();
         setListening(true);
         keepAwake();
       } catch {
@@ -584,6 +593,7 @@ export default function Home() {
   };
 
   const stopListening = () => {
+    startGenRef.current++;
     wantRef.current = false;
     recRef.current?.stop();
     recRef.current = null;
@@ -615,6 +625,7 @@ export default function Home() {
     if (me && me.limits.live <= 0) return showPlans("Live comebacks are on Mid and Premium. Pick a plan to go live.");
     if (me && liveLeft <= 0) return showPlans("You've used all your live hours this month. They reset on the 1st.");
     startHistory();
+    setFact(null); // an old fact check must not show up in the new debate's chat
     setScreen("live");
     // Auto mode listens all the time; in Ask mode the user holds the mic button while they talk.
     if (supported && auto) startListening();
@@ -656,6 +667,7 @@ export default function Home() {
     setBatches([]);
     setPanel("");
     setMicLock(false);
+    setFact(null);
   };
 
   // Typed words count as something the opponent said: shown in the transcript and saved in history.
@@ -1813,7 +1825,7 @@ export default function Home() {
               <div className="stack">
                 <div className="mode-switch" role="group" aria-label="How it helps">
                   <button className={!auto ? "on" : ""} onClick={() => setMode("ask")}>🙋 I ask (hold to listen)</button>
-                  <button className={auto ? "on" : ""} onClick={() => setMode("auto")}>⚡ Auto comebacks</button>
+                  <button className={auto ? "on" : ""} onClick={() => { setMode("auto"); setMicLock(false); if (supported && !listening) startListening(); }}>⚡ Auto comebacks</button>
                 </div>
                 <p className="hint" style={{ margin: 0 }}>
                   {auto ? "Always listening. Sends comebacks on its own as they talk." : "Hold 🎙 while they talk. Let go and you get a kill shot. Tap 🎙 once to keep it on."}
