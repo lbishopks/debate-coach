@@ -11,6 +11,9 @@ const Comebacks = z.object({
       text: z.string(),
     })
   ),
+  points: z
+    .array(z.string())
+    .describe("3 talking points for MY side on the subject being argued now, each under 9 words, key word in **bold**"),
   claim: z.string().describe("The opponent's latest claim in plain words, under 12 words. Empty if there is none yet."),
   topic_now: z
     .string()
@@ -30,6 +33,7 @@ Rules:
 - The given topic and side may be out of date: live debates jump between subjects fast. Always answer what is being argued in the latest lines. If the subject changed, infer the debater's side from their own "ME:" lines (or from the old side) and set topic_now to the new subject.
 - Order the 3 comebacks best first: the first one should be the one you'd say right now.
 - In each comeback, wrap the 1-3 most important words in **double asterisks** so they can be read at a glance.
+- points: 3 short talking points the debater can bring up next on the subject being argued right now, strongest first. Each under 9 words, with the key word in **bold**. Fresh angles, not repeats of the comebacks.
 - claim: the opponent's latest claim, under 12 words, plain words.
 - topic_now: a short name for the subject being argued right now. If it's still the given topic, repeat the given topic exactly.`;
 
@@ -37,10 +41,12 @@ export async function POST(req: Request) {
   const denied = checkAccess(req);
   if (denied) return denied;
   const body = await req.json().catch(() => ({}));
-  const transcript = clip(body.transcript, 3000);
+  let transcript = clip(body.transcript, 3000);
   const topic = clip(body.topic, 300);
   const side = clip(body.side, 300);
   const prefs = cleanPrefs(body.prefs);
+  // "warmup": the debate just started or the topic changed; give talking points before anyone speaks.
+  if (!transcript && body.warmup) transcript = "(The debate is just starting on this topic. No one has made a claim yet.)";
   if (!transcript) return NextResponse.json({ error: "Nothing heard yet." }, { status: 400 });
 
   if (isDemo()) {
@@ -51,6 +57,7 @@ export async function POST(req: Request) {
         { kind: "Question", text: "Okay, so what's your source for that? Name it, and I'll respond to it directly." },
         { kind: "Reframe", text: "Even if that were true, it doesn't prove your main point. It just changes the subject." },
       ],
+      points: ["Ask for their **source** first", "One story is not **data**", "Bring it back to **your main point**"],
     });
   }
 
@@ -73,6 +80,7 @@ export async function POST(req: Request) {
     return NextResponse.json({
       comebacks: res.parsed_output.comebacks.slice(0, 3),
       claim: res.parsed_output.claim,
+      points: res.parsed_output.points.slice(0, 3),
       topic_now: res.parsed_output.topic_now,
     });
   } catch (err) {

@@ -235,6 +235,8 @@ export default function Home() {
   const [batches, setBatches] = useState<Batch[]>([]);
   const [liveBusy, setLiveBusy] = useState(false);
   const [liveErr, setLiveErr] = useState("");
+  const [points, setPoints] = useState<string[]>([]);
+  const [pointsAt, setPointsAt] = useState(0);
   const [typed, setTyped] = useState("");
   const [dgAvailable, setDgAvailable] = useState(false);
   const [me, setMe] = useState<number | null>(null);
@@ -301,16 +303,22 @@ export default function Home() {
   );
 
   const getComebacks = useCallback(
-    async (transcript: string) => {
-      if (!transcript.trim() || busyRef.current) return;
+    async (transcript: string, warmup = false) => {
+      if ((!transcript.trim() && !warmup) || busyRef.current) return;
       busyRef.current = true;
-      setLiveBusy(true);
+      if (transcript.trim()) setLiveBusy(true);
       setLiveErr("");
       try {
-        const data = await api<{ comebacks: Comeback[]; claim?: string; topic_now?: string }>("/api/comebacks", { transcript, topic, side, prefs }, code);
+        const data = await api<{ comebacks: Comeback[]; claim?: string; points?: string[]; topic_now?: string }>("/api/comebacks", { transcript, topic, side, prefs, warmup }, code);
+        if (data.points?.length) {
+          setPoints(data.points);
+          setPointsAt(Date.now());
+        }
         setDemo(Boolean(data.demo));
-        setBatches((b) => [{ id: Date.now(), items: data.comebacks, claim: data.claim }, ...b].slice(0, 8));
-        onTopicHeard(data.topic_now);
+        if (transcript.trim()) {
+          setBatches((b) => [{ id: Date.now(), items: data.comebacks, claim: data.claim }, ...b].slice(0, 8));
+          onTopicHeard(data.topic_now);
+        }
       } catch (e) {
         setLiveErr((e as Error).message);
       } finally {
@@ -452,6 +460,14 @@ export default function Home() {
     wakeRef.current?.release().catch(() => {});
     wakeRef.current = null;
   };
+
+  // Fresh talking points when the debate starts and whenever the topic changes.
+  useEffect(() => {
+    if (screen !== "live") return;
+    const id = setTimeout(() => getComebacks(recentText(), true), 1200);
+    return () => clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [screen, topic]);
 
   const goLive = () => {
     setScreen("live");
@@ -854,8 +870,16 @@ export default function Home() {
           {liveBusy && <p className="thinking"><span className="dot live" /> Getting fresh comebacks…</p>}
           {liveErr && <p className="error">{liveErr}</p>}
 
+          {points.length > 0 && (
+            <div className="points">
+              <div className="points-head"><span className="dot live" /> Your talking points</div>
+              <ol>
+                {points.map((pt, i) => <li key={i}><Rich text={pt} /></li>)}
+              </ol>
+            </div>
+          )}
           {latest ? (
-            <div className="quick" key={latest.id}>
+            <div className="quick">
               {latest.claim && (
                 <div className="they-said">
                   <span>They said</span>

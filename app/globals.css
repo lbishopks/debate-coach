@@ -157,3 +157,12 @@ details.more summary { cursor: pointer; color: var(--muted); font-size: 14px; pa
 .seg button small { display: block; font-size: 10px; font-weight: 800; color: var(--accent2); margin-top: 2px; }
 .seg button.on small { color: #fff; }
 .cb.small { padding-top: 32px; }
+
+/* ---- live talking points ---- */
+.points { background: #241d10; border: 1px solid rgba(245,177,61,.55); border-radius: 14px; padding: 10px 14px 10px; margin-bottom: 10px; animation: fadein .3s ease; }
+.points-head { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; color: var(--warn); margin-bottom: 4px; }
+.points-head .dot { width: 7px; height: 7px; background: var(--warn); }
+.points ol { margin: 0; padding-left: 22px; }
+.points li { font-size: 16px; line-height: 1.35; margin: 3px 0; }
+.points li::marker { color: var(--warn); font-weight: 800; }
+.points strong { color: var(--warn); font-weight: 800; }
