@@ -15,6 +15,7 @@ export type FeedbackEvent = {
   topic?: string;
   tone?: string;
   style?: string;
+  plan?: string; // free / mid / premium
 };
 
 const EVENTS = "fb:events";

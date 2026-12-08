@@ -1,6 +1,8 @@
 import { timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
-import { checkAccess, clip } from "@/lib/server";
+import { clip } from "@/lib/server";
+import { whoIs } from "@/lib/guard";
+import { rateLimit } from "@/lib/store";
 import { KINDS, REASONS, VOTES, type FeedbackEvent, feedbackSummary, saveFeedback, storeReady } from "@/lib/feedback";
 
 const oneOf = <T extends readonly string[]>(list: T, v: unknown): T[number] | null =>
@@ -8,8 +10,8 @@ const oneOf = <T extends readonly string[]>(list: T, v: unknown): T[number] | nu
 
 /** Records one 👍 / 👎 / copy / reason. Never blocks the app: always answers fast. */
 export async function POST(req: Request) {
-  const denied = checkAccess(req);
-  if (denied) return denied;
+  const who = await whoIs();
+  if (who instanceof NextResponse) return who;
   const b = await req.json().catch(() => ({}));
   const kind = oneOf(KINDS, b.kind);
   const vote = b.vote === "reason" ? "reason" : oneOf(VOTES, b.vote);
@@ -28,12 +30,14 @@ export async function POST(req: Request) {
     topic: clip(b.topic, 120) || undefined,
     tone: clip(b.tone, 20) || undefined,
     style: clip(b.style, 20) || undefined,
+    plan: who.plan.id,
   };
   if (!storeReady()) {
     console.log("feedback (store not set up):", JSON.stringify(e));
     return NextResponse.json({ ok: true, stored: false });
   }
   try {
+    if (!(await rateLimit(`fb:${who.uid}`, 60, 60))) return NextResponse.json({ ok: false }, { status: 429 });
     await saveFeedback(e);
     return NextResponse.json({ ok: true, stored: true });
   } catch (err) {
