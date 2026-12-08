@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import type Anthropic from "@anthropic-ai/sdk";
+import { cleanPrefs, factStyleText } from "@/lib/prefs";
 import { SMART_MODEL, checkAccess, clip, errorResponse, getClient, isDemo } from "@/lib/server";
 
 export const maxDuration = 60;
@@ -27,6 +28,7 @@ export async function POST(req: Request) {
   if (denied) return denied;
   const body = await req.json().catch(() => ({}));
   const claim = clip(body.claim, 1500);
+  const prefs = cleanPrefs(body.prefs);
   if (!claim) return NextResponse.json({ error: "Type or capture a claim first." }, { status: 400 });
 
   if (isDemo()) {
@@ -52,7 +54,7 @@ export async function POST(req: Request) {
         betas: ["server-side-fallback-2026-07-01"],
         fallbacks: "default",
         output_config: { effort: "low" },
-        system: SYSTEM,
+        system: [SYSTEM, factStyleText(prefs)].filter(Boolean).join("\n"),
         tools: [{ type: "web_search_20260318", name: "web_search", max_uses: 3 }],
         messages,
       });
