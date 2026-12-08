@@ -1580,6 +1580,7 @@ export default function Home() {
                   <em>{Math.max(0, Math.round((Date.now() - latest.id) / 1000))}s ago</em>
                 </div>
               )}
+              {latest.kill_shot && <CopyCard key={`${latest.id}-k`} kind="Say this now" text={latest.kill_shot} best badge="🎯 KILL SHOT" label="Kill shot" />}
               {latest.contradiction && (
                 <div className="alert contra">
                   <div className="alert-head">🔁 They contradicted themselves</div>
@@ -1593,7 +1594,6 @@ export default function Home() {
                   <CopyCard kind="Call it out" text={latest.fallacy.counter} small label={`Fallacy: ${latest.fallacy.name}`} />
                 </div>
               )}
-              {latest.kill_shot && <CopyCard key={`${latest.id}-k`} kind="Say this now" text={latest.kill_shot} best badge="🎯 KILL SHOT" label="Kill shot" />}
               {latest.items.map((c, i) => <CopyCard key={`${latest.id}-${i}`} kind={c.kind} text={c.text} best={!latest.kill_shot && i === 0} alt={!!latest.kill_shot || i > 0} />)}
               {!!latest.gotchas?.length && (
                 <div className="gotchas">
