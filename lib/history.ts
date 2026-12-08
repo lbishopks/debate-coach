@@ -217,6 +217,10 @@ export function debateAsText(d: Debate) {
       for (const c of b.items) out.push(`- [${c.kind}] ${c.text.replace(/\*\*/g, "")}`);
     }
   }
+  if (d.pins?.length) {
+    out.push("", "PINNED");
+    for (const p of d.pins) out.push(`- ${p.replace(/\*\*/g, "")}`);
+  }
   if (d.facts.length) {
     out.push("", "FACT CHECKS");
     for (const f of d.facts) {
