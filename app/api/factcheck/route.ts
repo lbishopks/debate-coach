@@ -4,6 +4,7 @@ import { cleanPrefs, factStyleText } from "@/lib/prefs";
 import { SMART_MODEL, clip, costOf, errorResponse, getClient, isDemo } from "@/lib/server";
 import { allow } from "@/lib/guard";
 import { addCost, refund } from "@/lib/store";
+import { HOURS, answerKey, getAnswer, normalize, saveAnswer } from "@/lib/aicache";
 import { textAndSources } from "@/lib/sources";
 
 export const maxDuration = 60;
@@ -45,6 +46,15 @@ export async function POST(req: Request) {
     });
   }
 
+  // The same claim was checked in the last few hours (by anyone): reuse that answer instead of searching again.
+  const system = [SYSTEM, `Today is ${new Date().toDateString()}.`, factStyleText(prefs)].filter(Boolean).join("\n");
+  const key = answerKey("fact", system, normalize(claim));
+  const known = await getAnswer<Record<string, unknown>>(key);
+  if (known) {
+    await addCost(who.uid, 0, "factcheck-reused").catch(console.error);
+    return NextResponse.json({ ...known, reused: true });
+  }
+
   try {
     const client = getClient();
     const messages: Anthropic.Beta.Messages.BetaMessageParam[] = [
@@ -59,7 +69,7 @@ export async function POST(req: Request) {
         betas: ["server-side-fallback-2026-07-01"],
         fallbacks: "default",
         output_config: { effort: "low" },
-        system: [SYSTEM, `Today is ${new Date().toDateString()}.`, factStyleText(prefs)].filter(Boolean).join("\n"),
+        system,
         tools: [{ type: "web_search_20260318", name: "web_search", max_uses: 3 }],
         messages,
       });
@@ -67,14 +77,17 @@ export async function POST(req: Request) {
       if (res.stop_reason !== "pause_turn") break;
       messages.push({ role: "assistant", content: res.content });
     }
-    await addCost(who.uid, spent).catch(console.error);
+    await addCost(who.uid, spent, "factcheck").catch(console.error);
     if (!res || res.stop_reason === "refusal") {
       await refund(who.uid, "fact").catch(console.error);
       return NextResponse.json({ error: "The AI couldn't check that one." }, { status: 422 });
     }
 
     const { text, sources } = textAndSources(res.content);
-    return NextResponse.json({ ...parse(text), sources });
+    const out = { ...parse(text), sources };
+    // Facts change, so a checked claim is reused for 6 hours (and never past today, since the date is in the key).
+    if (out.verdict) await saveAnswer(key, out, 6 * HOURS);
+    return NextResponse.json(out);
   } catch (err) {
     await refund(who.uid, "fact").catch(console.error);
     return errorResponse(err);

@@ -5,6 +5,7 @@ import { cleanPrefs, comebackStyleText } from "@/lib/prefs";
 import { LIVE_MODEL, clip, costOf, errorResponse, getClient, isDemo } from "@/lib/server";
 import { allow } from "@/lib/guard";
 import { addCost } from "@/lib/store";
+import { answerKey, getAnswer, saveAnswer } from "@/lib/aicache";
 
 const Comebacks = z.object({
   comebacks: z.array(
@@ -68,29 +69,39 @@ export async function POST(req: Request) {
     });
   }
 
+  const system = `${SYSTEM}${newSubject ? `\n\n${NEW_SUBJECT}` : ""}\n\nThe debater's style preferences (these override the length and mix rules above):\n${comebackStyleText(prefs)}`;
+  const content = `${newSubject ? "Old topic (no longer current)" : "Debate topic"}: ${topic || "(not given)"}\nMy side: ${side || "(not given)"}\n\nLatest transcript:\n"""${transcript}"""`;
+  // Nothing new was said since the last ask (silence, or a repeat tap): reuse the last answer for free.
+  const repeatKey = answerKey(`live:${who.uid}`, system, content);
+  const repeat = await getAnswer<Record<string, unknown>>(repeatKey);
+  if (repeat) return NextResponse.json({ ...repeat, reused: true });
+
   try {
     const res = await getClient().messages.parse({
       model: LIVE_MODEL,
-      max_tokens: 2000,
+      // Comebacks are short, so they need no long thinking: faster and cheaper.
+      max_tokens: 1200,
+      thinking: { type: "disabled" },
       output_config: { effort: "low", format: zodOutputFormat(Comebacks) },
-      system: `${SYSTEM}${newSubject ? `\n\n${NEW_SUBJECT}` : ""}\n\nThe debater's style preferences (these override the length and mix rules above):\n${comebackStyleText(prefs)}`,
-      messages: [
-        {
-          role: "user",
-          content: `${newSubject ? "Old topic (no longer current)" : "Debate topic"}: ${topic || "(not given)"}\nMy side: ${side || "(not given)"}\n\nLatest transcript:\n"""${transcript}"""`,
-        },
+      // The long fixed instructions are cached and re-read at a tenth of the price on every call.
+      system: [
+        { type: "text", text: system.slice(0, SYSTEM.length), cache_control: { type: "ephemeral" } },
+        { type: "text", text: system.slice(SYSTEM.length) || " " },
       ],
+      messages: [{ role: "user", content }],
     });
-    await addCost(who.uid, costOf(res.model, res.usage)).catch(console.error);
+    await addCost(who.uid, costOf(res.model, res.usage), "comebacks").catch(console.error);
     if (res.stop_reason === "refusal" || !res.parsed_output) {
       return NextResponse.json({ error: "The AI couldn't answer that one. Try again." }, { status: 422 });
     }
-    return NextResponse.json({
+    const out = {
       comebacks: res.parsed_output.comebacks.slice(0, 3),
       claim: res.parsed_output.claim,
       points: res.parsed_output.points.slice(0, 3),
       topic_now: res.parsed_output.topic_now,
-    });
+    };
+    await saveAnswer(repeatKey, out, 2 * 60);
+    return NextResponse.json(out);
   } catch (err) {
     return errorResponse(err);
   }

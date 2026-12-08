@@ -77,7 +77,7 @@ export async function allow(m: Meter): Promise<Who | NextResponse> {
       const minutes = await chargeLive(uid, limit);
       if (minutes === null) return deny("You've used all your live hours this month.", 402, { upgrade: plan.id !== "premium" });
       // Count listening cost for every live minute when speaker-aware listening is switched on.
-      if (minutes && process.env.DEEPGRAM_API_KEY) await addCost(uid, minutes * DEEPGRAM_PER_MIN);
+      if (minutes && process.env.DEEPGRAM_API_KEY) await addCost(uid, minutes * DEEPGRAM_PER_MIN, "listening");
       return who;
     }
     if ((await consume(uid, m, limit)) === null) {

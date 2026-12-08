@@ -92,7 +92,14 @@ export async function POST(req: Request) {
         model: LIVE_MODEL,
         max_tokens: 3000,
         output_config: { effort: "low" },
-        system: `${kind === "argument" ? `${ARGUMENT}\nThe debater's style: ${comebackStyleText(prefs)}` : SYSTEM}\nToday is ${new Date().toDateString()}.`,
+        // Fixed instructions first and cached; the per-user and per-day parts after them.
+        system: [
+          { type: "text", text: kind === "argument" ? ARGUMENT : SYSTEM, cache_control: { type: "ephemeral" } },
+          {
+            type: "text",
+            text: `${kind === "argument" ? `The debater's style: ${comebackStyleText(prefs)}\n` : ""}Today is ${new Date().toDateString()}.`,
+          },
+        ],
         tools: [{ type: "web_search_20260318", name: "web_search", max_uses: 2 }],
         messages,
       });
@@ -100,7 +107,7 @@ export async function POST(req: Request) {
       if (res.stop_reason !== "pause_turn") break;
       messages.push({ role: "assistant", content: res.content });
     }
-    await addCost(who.uid, spent).catch(console.error);
+    await addCost(who.uid, spent, "ask").catch(console.error);
     if (!res || res.stop_reason === "refusal") {
       return NextResponse.json({ error: "The AI couldn't answer that one." }, { status: 422 });
     }
