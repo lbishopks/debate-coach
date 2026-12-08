@@ -21,6 +21,12 @@ export async function POST(req: Request) {
     if (err instanceof Error && err.message === "NO_SUBSCRIPTION") {
       return NextResponse.json({ error: "No paid plan found. Pick a plan to subscribe." }, { status: 400 });
     }
+    if (err instanceof Error && err.message === "PAYMENT_NEEDED") {
+      return NextResponse.json(
+        { error: "Your card didn't go through, so your plan didn't change. Tap \"Change card or see invoices\" to fix it, then try again." },
+        { status: 402 },
+      );
+    }
     return setupError(err);
   }
 }
