@@ -760,9 +760,12 @@ export default function Home() {
   const chanRef = useRef<BroadcastChannel | null>(null);
   const popAliveRef = useRef(0); // last ping from a pop-out window
   const bigRef = useRef<BigState | null>(null);
+  const pairRef = useRef("");
   useEffect(() => {
     if (typeof BroadcastChannel === "undefined") return;
-    const ch = new BroadcastChannel(CHANNEL);
+    // One channel per live tab, so a pop-out only shows answers from the tab that opened it.
+    pairRef.current = Math.random().toString(36).slice(2, 10);
+    const ch = new BroadcastChannel(`${CHANNEL}:${pairRef.current}`);
     chanRef.current = ch;
     ch.onmessage = (e) => {
       if (e.data?.type === "hello" || e.data?.type === "ping") {
@@ -778,7 +781,7 @@ export default function Home() {
     chanRef.current?.postMessage({ type: "state", state: st });
   };
   const popOut = () => {
-    window.open("/answer", "dc-answer", "popup,width=560,height=760");
+    window.open(`/answer?k=${pairRef.current}`, `dc-answer-${pairRef.current}`, "popup,width=560,height=760");
     setBigOpen(false);
   };
   const popAlive = () => Date.now() - popAliveRef.current < 5000;

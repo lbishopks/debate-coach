@@ -9,7 +9,9 @@ export default function AnswerWindow() {
   const [s, setS] = useState<BigState | null>(null);
   useEffect(() => {
     document.title = "Answer · Debate Coach";
-    const ch = new BroadcastChannel(CHANNEL);
+    // Paired with the live screen that opened this window (it passes its own id).
+    const pair = new URLSearchParams(window.location.search).get("k") || "";
+    const ch = new BroadcastChannel(`${CHANNEL}:${pair}`);
     ch.onmessage = (e) => {
       if (e.data?.type === "state") setS(e.data.state ?? null);
     };

@@ -134,6 +134,8 @@ function streamAnswer(uid: string, question: string, kind: "question" | "argumen
       ];
       let res: Anthropic.Beta.Messages.BetaMessage | null = null;
       let spent = 0;
+      // Usage of the round in progress, so a request cut off midway is still counted.
+      let partial: { input_tokens: number; output_tokens: number } | null = null;
       try {
         for (let i = 0; i < 3; i++) {
           const stream = client.beta.messages.stream({
@@ -145,10 +147,13 @@ function streamAnswer(uid: string, question: string, kind: "question" | "argumen
             messages,
           });
           for await (const ev of stream) {
+            if (ev.type === "message_start") partial = { input_tokens: ev.message.usage.input_tokens, output_tokens: ev.message.usage.output_tokens };
+            else if (ev.type === "message_delta" && partial) partial.output_tokens = ev.usage.output_tokens;
             if (ev.type === "content_block_delta" && ev.delta.type === "text_delta") send({ t: "text", text: ev.delta.text });
             else if (ev.type === "content_block_start" && ev.content_block.type === "server_tool_use") send({ t: "searching" });
           }
           res = await stream.finalMessage();
+          partial = null;
           spent += costOf(res.model, res.usage);
           if (res.stop_reason !== "pause_turn") break;
           messages.push({ role: "assistant", content: res.content });
@@ -160,7 +165,7 @@ function streamAnswer(uid: string, question: string, kind: "question" | "argumen
           send({ t: "done", question, ...parse(text), sources });
         }
       } catch (err) {
-        await addCost(uid, spent).catch(console.error);
+        await addCost(uid, spent + costOf(LIVE_MODEL, partial)).catch(console.error);
         console.error(err);
         send({ t: "error", error: "Couldn't get an answer. Try again." });
       }
