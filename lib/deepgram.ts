@@ -46,6 +46,7 @@ export class DeepgramListener {
   private preroll: ArrayBuffer[] = [];
   private keepAlive: ReturnType<typeof setInterval> | null = null;
   private lastSent = 0;
+  private primeUntil = 0; // Deepgram needs real audio first on each new connection
 
   constructor(private h: Handlers) {}
 
@@ -83,7 +84,7 @@ export class DeepgramListener {
     if (loud) this.lastLoud = now;
     else this.noise = this.noise * 0.97 + level * 0.03; // learn the quiet level only from quiet audio
     // Keep sending for 1.5 s after the last sound, so endings and short pauses are heard.
-    const speaking = now - this.lastLoud < 1500;
+    const speaking = now - this.lastLoud < 1500 || now < this.primeUntil;
     if (this.ws?.readyState !== WebSocket.OPEN) return;
     if (!speaking) {
       this.preroll.push(buf);
@@ -117,6 +118,8 @@ export class DeepgramListener {
     ws.binaryType = "arraybuffer";
     ws.onopen = () => {
       this.retries = 0;
+      // Send the first second of audio even if it's quiet: keepalives alone don't open a stream.
+      this.primeUntil = Date.now() + 1000;
     };
     ws.onmessage = (ev) => {
       let msg: {
