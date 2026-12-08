@@ -664,6 +664,14 @@ export default function Home() {
     setYouLog([]);
     setFactLog([]);
     setAskLog([]);
+    // The "What did they say back?" step belongs to this debate only.
+    setUsedLog([]);
+    setFollowUp(null);
+    setReplyMode("");
+    setReplyText("");
+    setReplyErr("");
+    setPicked(null);
+    exchRef.current = [];
     setBatches([]);
     setPanel("");
     setMicLock(false);
@@ -1677,8 +1685,14 @@ export default function Home() {
     setFollowUp(null);
     setReplyMode("");
     setReplyText("");
-    const go = (n: number) => (busyRef.current && n < 30 ? setTimeout(() => go(n + 1), 500) : getComebacks(transcript));
-    go(0);
+    // If an answer is still on its way, wait for it, so their reply is never dropped.
+    const debateId = debateRef.current?.id;
+    const go = () => {
+      if (debateRef.current?.id !== debateId) return; // the debate ended meanwhile
+      if (busyRef.current) return void setTimeout(go, 400);
+      getComebacks(transcript);
+    };
+    go();
   };
   const startReplyRec = () => {
     setReplyErr("");
