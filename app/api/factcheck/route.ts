@@ -10,17 +10,20 @@ You get a claim (or a messy speech-to-text snippet containing one). Find the mai
 Reply in EXACTLY this format, nothing else:
 CLAIM: <the claim in one plain sentence>
 VERDICT: <one of: TRUE, MOSTLY TRUE, MISLEADING, MOSTLY FALSE, FALSE, UNPROVEN, OPINION>
+KEY: <the single key number or fact, under 10 words, e.g. "Top 1% hold ~31% of US wealth">
+DATE: <when that key fact is from, e.g. "Q2 2026" or "2025 census">
 WHY: <2-3 short sentences a debater can say out loud, with the key number or fact>
+Always use the MOST RECENT data you can find: search with the current year, prefer the latest official release, and say so if newer data might exist.
 Use OPINION when it is a value judgment, not a checkable fact. Prefer primary and reputable sources. Be neutral on politics and religion.`;
 
-type Source = { title: string; url: string };
+type Source = { title: string; url: string; age?: string };
 
 function parse(text: string) {
   const get = (label: string) => {
     const m = text.match(new RegExp(`${label}:\\s*([\\s\\S]*?)(?=\\n[A-Z]+:|$)`));
     return m ? m[1].trim() : "";
   };
-  return { claim: get("CLAIM"), verdict: get("VERDICT").toUpperCase(), why: get("WHY") || text.trim() };
+  return { claim: get("CLAIM"), verdict: get("VERDICT").toUpperCase(), key: get("KEY"), date: get("DATE"), why: get("WHY") || text.trim() };
 }
 
 export async function POST(req: Request) {
@@ -54,7 +57,7 @@ export async function POST(req: Request) {
         betas: ["server-side-fallback-2026-07-01"],
         fallbacks: "default",
         output_config: { effort: "low" },
-        system: [SYSTEM, factStyleText(prefs)].filter(Boolean).join("\n"),
+        system: [SYSTEM, `Today is ${new Date().toDateString()}.`, factStyleText(prefs)].filter(Boolean).join("\n"),
         tools: [{ type: "web_search_20260318", name: "web_search", max_uses: 3 }],
         messages,
       });
@@ -68,10 +71,17 @@ export async function POST(req: Request) {
     let text = "";
     const sources: Source[] = [];
     const seen = new Set<string>();
+    // How old each search result is (shown next to the source), when the search tool knows.
+    const ages = new Map<string, string>();
+    for (const block of res.content) {
+      if (block.type === "web_search_tool_result" && Array.isArray(block.content)) {
+        for (const r of block.content) if (r.page_age) ages.set(r.url, r.page_age);
+      }
+    }
     const add = (url?: string | null, title?: string | null) => {
       if (url && !seen.has(url)) {
         seen.add(url);
-        sources.push({ url, title: title || url });
+        sources.push({ url, title: title || url, age: ages.get(url) });
       }
     };
     for (const block of res.content) {

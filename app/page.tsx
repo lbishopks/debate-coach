@@ -5,9 +5,33 @@ import { DeepgramListener, type Segment } from "@/lib/deepgram";
 import { DEFAULT_PREFS, LANGUAGES, LENGTHS, STYLES, STYLE_HELP, TONES, TONE_HELP, type Prefs, cleanPrefs } from "@/lib/prefs";
 
 type Comeback = { kind: string; text: string };
-type Batch = { id: number; items: Comeback[] };
+type Batch = { id: number; items: Comeback[]; claim?: string };
 type Line = { t: number; text: string; speaker?: number };
-type Fact = { claim: string; verdict: string; why: string; sources: { title: string; url: string }[] };
+type Fact = { claim: string; verdict: string; key?: string; date?: string; why: string; sources: { title: string; url: string; age?: string }[] };
+
+/** Renders **bold** key words. */
+function Rich({ text }: { text: string }) {
+  return (
+    <>
+      {text.split(/(\*\*[^*]+\*\*)/g).map((p, i) =>
+        p.startsWith("**") && p.endsWith("**") ? <strong key={i}>{p.slice(2, -2)}</strong> : <span key={i}>{p}</span>
+      )}
+    </>
+  );
+}
+const plain = (t: string) => t.replace(/\*\*/g, "");
+
+/** "3 hours ago", "2 days ago", or the date. */
+function ago(s?: string) {
+  if (!s) return "";
+  const t = Date.parse(s);
+  if (Number.isNaN(t)) return s;
+  const h = (Date.now() - t) / 3.6e6;
+  if (h < 1) return "just now";
+  if (h < 24) return `${Math.round(h)}h ago`;
+  if (h < 24 * 30) return `${Math.round(h / 24)}d ago`;
+  return new Date(t).toLocaleDateString(undefined, { month: "short", year: "numeric" });
+}
 type Screen = "setup" | "live" | "prep" | "fact" | "style";
 
 // The browser's built-in speech recognition (Chrome, Edge, Safari). Typed loosely on purpose.
@@ -64,20 +88,21 @@ async function copy(text: string) {
 }
 
 /** A comeback card: tap anywhere on it to copy. */
-function CopyCard({ kind, text, small }: { kind?: string; text: string; small?: boolean }) {
+function CopyCard({ kind, text, small, best, alt }: { kind?: string; text: string; small?: boolean; best?: boolean; alt?: boolean }) {
   const [done, setDone] = useState(false);
   return (
     <button
-      className={`cb ${done ? "copied" : ""} ${small ? "small" : ""}`}
+      className={`cb ${done ? "copied" : ""} ${small ? "small" : ""} ${best ? "best" : ""} ${alt ? "alt" : ""}`}
       onClick={async () => {
-        await copy(text);
+        await copy(plain(text));
         setDone(true);
         setTimeout(() => setDone(false), 1500);
       }}
     >
       <span className="tap">{done ? "Copied ✓" : "Tap to copy"}</span>
-      {kind && <div className="kind">{kind}</div>}
-      <div className="text">{text}</div>
+      {best && <span className="best-badge">★ BEST</span>}
+      {kind && <div className="kind">{alt ? `Backup · ${kind}` : kind}</div>}
+      <div className="text"><Rich text={text} /></div>
     </button>
   );
 }
@@ -93,12 +118,18 @@ function FactResult({ fact }: { fact: Fact }) {
   return (
     <>
       <div className={`verdict ${verdictClass(fact.verdict)}`}>{fact.verdict || "RESULT"}</div>
+      {fact.key && (
+        <div className="fact-key">
+          {fact.key}
+          {fact.date && <span>{fact.date}</span>}
+        </div>
+      )}
       {fact.claim && <p className="hint" style={{ marginTop: 0 }}>Claim: {fact.claim}</p>}
       <CopyCard text={fact.why} small />
       {fact.sources.length > 0 && (
         <div className="sources">
           {fact.sources.map((s) => (
-            <a key={s.url} href={s.url} target="_blank" rel="noreferrer">↗ {s.title}</a>
+            <a key={s.url} href={s.url} target="_blank" rel="noreferrer">↗ {s.title}{s.age ? <span className="age"> · {ago(s.age)}</span> : null}</a>
           ))}
         </div>
       )}
@@ -204,6 +235,8 @@ export default function Home() {
   const [batches, setBatches] = useState<Batch[]>([]);
   const [liveBusy, setLiveBusy] = useState(false);
   const [liveErr, setLiveErr] = useState("");
+  const [points, setPoints] = useState<string[]>([]);
+  const [pointsAt, setPointsAt] = useState(0);
   const [typed, setTyped] = useState("");
   const [dgAvailable, setDgAvailable] = useState(false);
   const [me, setMe] = useState<number | null>(null);
@@ -270,16 +303,22 @@ export default function Home() {
   );
 
   const getComebacks = useCallback(
-    async (transcript: string) => {
-      if (!transcript.trim() || busyRef.current) return;
+    async (transcript: string, warmup = false) => {
+      if ((!transcript.trim() && !warmup) || busyRef.current) return;
       busyRef.current = true;
-      setLiveBusy(true);
+      if (transcript.trim()) setLiveBusy(true);
       setLiveErr("");
       try {
-        const data = await api<{ comebacks: Comeback[]; topic_now?: string }>("/api/comebacks", { transcript, topic, side, prefs }, code);
+        const data = await api<{ comebacks: Comeback[]; claim?: string; points?: string[]; topic_now?: string }>("/api/comebacks", { transcript, topic, side, prefs, warmup }, code);
+        if (data.points?.length) {
+          setPoints(data.points);
+          setPointsAt(Date.now());
+        }
         setDemo(Boolean(data.demo));
-        setBatches((b) => [{ id: Date.now(), items: data.comebacks }, ...b].slice(0, 8));
-        onTopicHeard(data.topic_now);
+        if (transcript.trim()) {
+          setBatches((b) => [{ id: Date.now(), items: data.comebacks, claim: data.claim }, ...b].slice(0, 8));
+          onTopicHeard(data.topic_now);
+        }
       } catch (e) {
         setLiveErr((e as Error).message);
       } finally {
@@ -421,6 +460,14 @@ export default function Home() {
     wakeRef.current?.release().catch(() => {});
     wakeRef.current = null;
   };
+
+  // Fresh talking points when the debate starts and whenever the topic changes.
+  useEffect(() => {
+    if (screen !== "live") return;
+    const id = setTimeout(() => getComebacks(recentText(), true), 1200);
+    return () => clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [screen, topic]);
 
   const goLive = () => {
     setScreen("live");
@@ -648,12 +695,15 @@ export default function Home() {
   }
 
   if (screen === "style") {
-    const Group = <T extends string>({ label, options, value, help, onPick }: { label: string; options: readonly T[]; value: T; help?: Record<T, string>; onPick: (v: T) => void }) => (
+    const Group = <T extends string>({ label, options, value, help, best, onPick }: { label: string; options: readonly T[]; value: T; help?: Record<T, string>; best: T; onPick: (v: T) => void }) => (
       <div>
         <label>{label}</label>
         <div className="seg">
           {options.map((o) => (
-            <button key={o} className={value === o ? "on" : ""} onClick={() => onPick(o)}>{o}</button>
+            <button key={o} className={value === o ? "on" : ""} onClick={() => onPick(o)}>
+              {o}
+              {o === best && <small>★ Best</small>}
+            </button>
           ))}
         </div>
         {help && <p className="hint" style={{ margin: "4px 0 0" }}>{help[value]}</p>}
@@ -665,11 +715,11 @@ export default function Home() {
           <button className="link" onClick={() => setScreen("setup")}>← Back</button>
         </header>
         <h1 className="screen-title">My debate style</h1>
-        <p className="sub">Tap to choose. Your comebacks will sound like this. Saved automatically.</p>
+        <p className="sub">Tap to choose. ★ Best = what works for most debaters. Saved automatically.</p>
         <div className="card stack">
-          <Group label="Tone" options={TONES} value={prefs.tone} help={TONE_HELP} onPick={(tone) => setPref({ tone })} />
-          <Group label="Comeback length" options={LENGTHS} value={prefs.length} onPick={(length) => setPref({ length })} />
-          <Group label="Style" options={STYLES} value={prefs.style} help={STYLE_HELP} onPick={(style) => setPref({ style })} />
+          <Group label="Tone" options={TONES} value={prefs.tone} help={TONE_HELP} best="Sharp" onPick={(tone) => setPref({ tone })} />
+          <Group label="Comeback length" options={LENGTHS} value={prefs.length} best="Short" onPick={(length) => setPref({ length })} />
+          <Group label="Style" options={STYLES} value={prefs.style} help={STYLE_HELP} best="Mix" onPick={(style) => setPref({ style })} />
           <div>
             <label>Language</label>
             <select value={prefs.language} onChange={(e) => setPref({ language: e.target.value })}>
@@ -820,8 +870,25 @@ export default function Home() {
           {liveBusy && <p className="thinking"><span className="dot live" /> Getting fresh comebacks…</p>}
           {liveErr && <p className="error">{liveErr}</p>}
 
+          {points.length > 0 && (
+            <div className="points">
+              <div className="points-head"><span className="dot live" /> Your talking points</div>
+              <ol>
+                {points.map((pt, i) => <li key={i}><Rich text={pt} /></li>)}
+              </ol>
+            </div>
+          )}
           {latest ? (
-            latest.items.map((c, i) => <CopyCard key={`${latest.id}-${i}`} kind={c.kind} text={c.text} />)
+            <div className="quick">
+              {latest.claim && (
+                <div className="they-said">
+                  <span>They said</span>
+                  {latest.claim}
+                  <em>{Math.max(0, Math.round((Date.now() - latest.id) / 1000))}s ago</em>
+                </div>
+              )}
+              {latest.items.map((c, i) => <CopyCard key={`${latest.id}-${i}`} kind={c.kind} text={c.text} best={i === 0} alt={i > 0} />)}
+            </div>
           ) : (
             <div className="empty">
               {listening
@@ -832,9 +899,14 @@ export default function Home() {
           )}
 
           {earlier.length > 0 && (
-            <details className="more">
+            <details className="more earlier">
               <summary>Earlier comebacks ({earlier.length * 3})</summary>
-              {earlier.flatMap((b) => b.items.map((c, i) => <CopyCard key={`${b.id}-${i}`} kind={c.kind} text={c.text} small />))}
+              {earlier.map((b) => (
+                <div key={b.id}>
+                  {b.claim && <p className="hint" style={{ margin: "10px 0 6px" }}>They said: {b.claim}</p>}
+                  {b.items.map((c, i) => <CopyCard key={`${b.id}-${i}`} kind={c.kind} text={c.text} small />)}
+                </div>
+              ))}
             </details>
           )}
         </div>
