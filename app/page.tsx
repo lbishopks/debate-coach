@@ -333,9 +333,12 @@ export default function Home() {
     return `OPPONENT ${sp + 1}`;
   }, []);
 
+  // The live transcript strip follows new speech, unless the user scrolled up to read.
+  const liveStickRef = useRef(true);
   useEffect(() => {
     linesRef.current = lines;
-    scrollRef.current?.scrollTo({ top: 1e9 });
+    const el = scrollRef.current;
+    if (el && liveStickRef.current) el.scrollTo({ top: el.scrollHeight });
   }, [lines, interim]);
 
   // Recent speech as text. With speaker labels: one "NAME: words" line per turn.
@@ -861,6 +864,8 @@ export default function Home() {
   const lockSince = useRef(0); // when a tap turned the mic on
   const micTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const chatRef = useRef<HTMLElement>(null);
+  const chatStickRef = useRef(true);
+  const nearBottom = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight < 80;
   useEffect(() => {
     if (fact && screen === "live") setFactLog((l) => (l.some((x) => x.fact === fact) ? l : [...l, { t: Date.now(), fact }]));
   }, [fact, screen]);
@@ -878,9 +883,10 @@ export default function Home() {
   const [bigAuto, setBigAuto] = useSaved("dc.bigAuto2", ""); // answers already stream big in the chat // open the big view on every ask
   const chanRef = useRef<BroadcastChannel | null>(null);
   useEffect(() => {
+    // Only follow new answers when the user is already at the bottom, so reading older ones isn't interrupted.
     const el = chatRef.current;
-    if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-  }, [lines.length, askLog.length, batches.length, factLog.length, youLog.length, big?.text, interim, liveBusy]);
+    if (el && chatStickRef.current) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+  }, [askLog.length, batches.length, factLog.length, youLog.length, usedLog.length, big?.text, liveBusy, factBusy]);
 
   const popAliveRef = useRef(0); // last ping from a pop-out window
   const bigRef = useRef<BigState | null>(null);
@@ -1796,10 +1802,18 @@ export default function Home() {
     | { t: number; type: "fact"; f: Fact }
     | { t: number; type: "used"; u: Used };
   const chat: ChatItem[] = [];
+  const heardLive: { t: number; sp?: number; text: string }[] = []; // the separate live transcript strip
+  const isReply = (t: number) => exchRef.current.some((x) => t >= x.reply && t <= x.end);
   for (const l of lines.slice(-120)) {
-    const prev = chat.at(-1);
-    if (prev && prev.type === "heard" && prev.sp === l.speaker && l.t - prev.t < 20_000) prev.text += " " + l.text;
-    else chat.push({ t: l.t, type: "heard", sp: l.speaker, text: l.text });
+    if (isReply(l.t)) {
+      const prev = chat.at(-1);
+      if (prev && prev.type === "heard") prev.text += " " + l.text;
+      else chat.push({ t: l.t, type: "heard", sp: l.speaker, text: l.text });
+      continue;
+    }
+    const prev = heardLive.at(-1);
+    if (prev && prev.sp === l.speaker && l.t - prev.t < 20_000) prev.text += " " + l.text;
+    else heardLive.push({ t: l.t, sp: l.speaker, text: l.text });
   }
   for (const y of youLog) chat.push({ t: y.t, type: "you", text: y.text, kind: y.kind });
   for (const a of askLog) chat.push({ t: a.id, type: "answer", a });
@@ -2023,7 +2037,20 @@ export default function Home() {
         )}
       </header>
 
-      <main className="cl-chat" ref={chatRef}>
+      {(heardLive.length > 0 || listening) && (
+        <section className="cl-live" ref={scrollRef as React.RefObject<HTMLDivElement>} onScroll={(e) => { liveStickRef.current = nearBottom(e.currentTarget); }} aria-label="What it hears">
+          <div className="cl-live-head"><span className={`dot ${listening ? "live" : ""}`} /> {listening ? "Listening" : "Heard"}</div>
+          {heardLive.length === 0 && !interim && <p className="cl-live-line muted">Waiting for someone to talk…</p>}
+          {heardLive.map((h) => (
+            <p key={h.t} className={`cl-live-line ${h.sp !== undefined && h.sp === mine ? "mine" : ""}`}>
+              {h.sp !== undefined && <b>{heardName(h.sp)}:</b>} {h.text}
+            </p>
+          ))}
+          {interim && <p className="cl-live-line interim">{interim}</p>}
+        </section>
+      )}
+
+      <main className="cl-chat" ref={chatRef} onScroll={(e) => { chatStickRef.current = nearBottom(e.currentTarget); }}>
         {demo && <p style={{ margin: "0 0 10px" }}>{demoBadge}</p>}
         {chat.length === 0 && !streaming && (
           <div className="cl-hello">
@@ -2042,7 +2069,7 @@ export default function Home() {
           if (c.type === "heard")
             return (
               <div key={`h${c.t}`} className={`cl-msg heard ${c.sp !== undefined && c.sp === mine ? "mine" : ""}`}>
-                <span className="who">{exchRef.current.some((x) => c.t >= x.reply && c.t <= x.end) ? "🗣 They said back" : `🎙 ${heardName(c.sp)}`}</span>
+                <span className="who">🗣 They said back</span>
                 {c.text}
               </div>
             );
@@ -2083,7 +2110,6 @@ export default function Home() {
         )}
         {liveBusy && <p className="thinking cl-msg"><span className="dot live" /> Getting your kill shot…</p>}
         {factBusy && <p className="thinking cl-msg"><span className="dot live" /> Checking what they said…</p>}
-        {interim && <div className="cl-msg heard interim">🎙 {interim}</div>}
       </main>
 
       <footer className="cl-dock">

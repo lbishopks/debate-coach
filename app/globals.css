@@ -463,3 +463,12 @@ textarea.beliefs { min-height: 70px; }
 .followup-arg { text-align: left; background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; font-size: 15px; line-height: 1.35; cursor: pointer; }
 .followup-arg:active { border-color: var(--accent2); }
 .cl-micnote { margin: 0 0 6px; font-size: 12px; }
+
+/* Live transcript: its own small box, so new speech never moves the answers below. */
+.cl-live { flex: none; max-height: 92px; overflow-y: auto; padding: 6px 12px 8px; border-bottom: 1px solid var(--line); background: var(--panel2); font-size: 13px; line-height: 1.4; color: #c9ced8; -webkit-overflow-scrolling: touch; }
+.cl-live-head { position: sticky; top: -6px; background: var(--panel2); font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .04em; color: var(--accent); padding: 2px 0; display: flex; align-items: center; gap: 6px; }
+.cl-live-line { margin: 2px 0; }
+.cl-live-line b { color: var(--accent); font-weight: 800; font-size: 11px; text-transform: uppercase; }
+.cl-live-line.mine b { color: var(--accent2); }
+.cl-live-line.interim { opacity: .6; font-style: italic; }
+.cl-live-line.muted { color: var(--muted); }
