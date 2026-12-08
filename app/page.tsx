@@ -550,6 +550,65 @@ export default function Home() {
     }
   };
 
+  // ----- Say the claim out loud (Fact check screen) -----
+  const [dictating, setDictating] = useState(false);
+  const [dictInterim, setDictInterim] = useState("");
+  const dictRef = useRef<Recognizer | null>(null);
+  const LANG_CODES: Record<string, string> = { English: "en-US", Spanish: "es-ES", Portuguese: "pt-BR", French: "fr-FR", Arabic: "ar-SA", Hindi: "hi-IN", German: "de-DE" };
+  const [canDictate, setCanDictate] = useState(true);
+  useEffect(() => {
+    const w = window as unknown as Record<string, unknown>;
+    setCanDictate(Boolean(w.SpeechRecognition || w.webkitSpeechRecognition));
+  }, []);
+  const stopDictation = () => {
+    dictRef.current?.stop();
+    dictRef.current = null;
+    setDictating(false);
+    setDictInterim("");
+  };
+  const toggleDictation = () => {
+    if (dictating) return stopDictation();
+    const w = window as unknown as Record<string, new () => Recognizer>;
+    const SR = w.SpeechRecognition || w.webkitSpeechRecognition;
+    if (!SR) return;
+    const rec = new SR();
+    rec.continuous = true;
+    rec.interimResults = true;
+    rec.lang = LANG_CODES[prefs.language] ?? "en-US";
+    rec.onresult = (ev: Recognizer) => {
+      let live = "";
+      for (let i = ev.resultIndex; i < ev.results.length; i++) {
+        const r = ev.results[i];
+        if (r.isFinal) {
+          const text = r[0].transcript.trim();
+          if (text) setClaim((c) => (c.trim() ? c.trim() + " " : "") + text);
+        } else live += r[0].transcript;
+      }
+      setDictInterim(live);
+    };
+    rec.onerror = (ev: Recognizer) => {
+      if (ev.error === "not-allowed" || ev.error === "service-not-allowed") {
+        setFactErr("Microphone blocked. Allow mic access for this site in your browser settings, then tap the mic again.");
+      }
+      stopDictation();
+    };
+    rec.onend = () => { setDictating(false); setDictInterim(""); dictRef.current = null; };
+    setFactErr("");
+    dictRef.current = rec;
+    rec.start();
+    setDictating(true);
+  };
+
+  // Leaving the Fact check screen turns the mic off.
+  useEffect(() => {
+    if (screen !== "fact" && dictRef.current) {
+      dictRef.current.stop();
+      dictRef.current = null;
+      setDictating(false);
+      setDictInterim("");
+    }
+  }, [screen]);
+
   // Checks the last ~30 seconds of what it heard, and shows the answer right on the live screen.
   const factFromLive = () => {
     const text =
@@ -1025,10 +1084,18 @@ export default function Home() {
           {demoBadge}
         </header>
         <h1 className="screen-title">Fact check</h1>
-        <p className="sub">Paste or type a claim. You get a verdict, a line to say, and sources.</p>
+        <p className="sub">Say, paste or type a claim. You get a verdict, a line to say, and sources.</p>
         <div className="card stack">
           <textarea placeholder="e.g. Most wars in history were caused by religion" value={claim} onChange={(e) => setClaim(e.target.value)} />
-          <button className="btn teal big" disabled={factBusy || !claim.trim()} onClick={() => runFact(claim)}>
+          {dictating && <p className="hint" style={{ margin: 0 }}>🎙️ Listening… {dictInterim && <i>{dictInterim}</i>}</p>}
+          {canDictate ? (
+            <button className={`btn big ${dictating ? "primary" : ""}`} onClick={toggleDictation}>
+              {dictating ? "■ Stop mic" : "🎙️ Say it instead"}
+            </button>
+          ) : (
+            <p className="hint" style={{ margin: 0 }}>To speak the claim, use Chrome or Safari.</p>
+          )}
+          <button className="btn teal big" disabled={factBusy || !claim.trim()} onClick={() => { stopDictation(); runFact(claim); }}>
             {factBusy ? "Checking…" : "Check it"}
           </button>
           {factErr && <div className="error">{factErr}</div>}
