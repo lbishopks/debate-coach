@@ -4,7 +4,8 @@
 
 // What things cost us (estimates, Dec 2026; real totals per feature are in Redis under
 // cost:feature:YYYY-MM:<name> and calls:feature:YYYY-MM:<name>):
-// - Live help: ~$0.26 per hour (listening ~$0.20 with silence skipped, comebacks ~$0.06). Was ~$0.41.
+// - Live help: ~$0.28 per hour (listening ~$0.20 with silence skipped, comebacks ~$0.08). Was ~$0.43.
+// - Live Ask: ~$0.01-0.03 per question (fast model, web search only when needed).
 // - Fact check: ~$0.07 when new, $0 when the same claim was checked in the last 6 hours.
 // - Prep sheet: ~$0.05 when new, $0 when the same topic + side was prepped in the last 3 days.
 // At these costs every plan stays profitable even at full use; the costCeiling cutoff is the safety net.
