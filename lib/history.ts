@@ -1,5 +1,5 @@
-// Saved debates ("history"). For now they are kept in this browser (localStorage).
-// Once accounts are in, the same functions will also sync to the user's account.
+// Saved sessions ("history"): live debates with their full transcript, plus fact checks and prep
+// sheets. Stored in the signed-in user's account (see lib/debates.ts and /api/history).
 
 export type HistLine = { t: number; text: string; speaker?: number };
 export type HistComeback = { kind: string; text: string };
@@ -16,6 +16,7 @@ export type HistFact = {
 
 export type Debate = {
   id: string;
+  kind?: DebateKind; // missing = "live" (saved before fact checks and prep were kept)
   startedAt: number;
   endedAt: number;
   topic: string;
@@ -24,56 +25,117 @@ export type Debate = {
   lines: HistLine[];
   comebacks: HistBatch[];
   facts: HistFact[];
+  prep?: string; // prep sheet text (kind "prep")
+  notes?: string; // what the user typed for the prep sheet
+  pins?: string[]; // arguments pinned during the debate
 };
 
-const KEY = "dc.history";
-const MAX_DEBATES = 50;
-const MAX_LINES = 1500;
+export const MAX_LINES = 1500;
+export const MAX_BATCHES = 300;
+export const MAX_FACTS = 100;
 
-function readAll(): Debate[] {
-  if (typeof window === "undefined") return [];
+export type DebateKind = "live" | "fact" | "prep";
+
+/** Short form of a saved session, for the list and search results. */
+export type DebateSummary = {
+  id: string;
+  kind: DebateKind;
+  startedAt: number;
+  endedAt: number;
+  topic: string;
+  side: string;
+  lines: number;
+  comebacks: number;
+  facts: number;
+  snippet?: string; // search results: the words around the match
+};
+
+export function summarize(d: Debate): DebateSummary {
+  return {
+    id: d.id,
+    kind: d.kind ?? "live",
+    startedAt: d.startedAt,
+    endedAt: d.endedAt,
+    topic: d.topic,
+    side: d.side,
+    lines: d.lines.length,
+    comebacks: d.comebacks.reduce((n, b) => n + b.items.length, 0),
+    facts: d.facts.length,
+  };
+}
+
+// ----- In the browser: saved to the signed-in account (server) -----
+
+const OLD_KEY = "dc.history"; // where debates were kept before accounts
+const SAVE_EVERY_MS = 4000;
+
+const pending = new Map<string, Debate>();
+let timer: ReturnType<typeof setTimeout> | undefined;
+
+async function post(d: Debate, keepalive = false) {
+  const body = JSON.stringify(d);
   try {
-    const raw = localStorage.getItem(KEY);
-    const list = raw ? (JSON.parse(raw) as Debate[]) : [];
-    return Array.isArray(list) ? list : [];
+    // keepalive (for closing tabs) only allows small bodies; bigger saves go the normal way.
+    await fetch("/api/history", { method: "POST", headers: { "Content-Type": "application/json" }, body, keepalive: keepalive && body.length < 60_000 });
   } catch {
-    return [];
+    // Offline or closed: the next save sends the whole session again.
   }
 }
 
-function writeAll(list: Debate[]) {
-  let keep = list.slice(0, MAX_DEBATES);
-  // If the browser runs out of room, drop the oldest debates until it fits.
-  while (keep.length) {
-    try {
-      localStorage.setItem(KEY, JSON.stringify(keep));
-      return;
-    } catch {
-      keep = keep.slice(0, -1);
+function flush(keepalive = false) {
+  clearTimeout(timer);
+  timer = undefined;
+  const list = [...pending.values()];
+  pending.clear();
+  return Promise.all(list.map((d) => post(d, keepalive)));
+}
+
+/**
+ * Saves (or updates) a session to the account. Saves are grouped every few seconds; pass
+ * now=true when the session ends or the tab closes. Sessions with nothing in them are not saved.
+ */
+export function saveDebate(d: Debate, now = false) {
+  if (!d.lines.length && !d.comebacks.length && !d.facts.length && !d.prep) return;
+  pending.set(d.id, { ...d, lines: d.lines.slice(-MAX_LINES), comebacks: d.comebacks.slice(-MAX_BATCHES), facts: d.facts.slice(-MAX_FACTS) });
+  if (now) flush(true);
+  else if (!timer) timer = setTimeout(() => flush(), SAVE_EVERY_MS);
+}
+
+async function getJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, init);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || "Couldn't load your history.");
+  return data as T;
+}
+
+/** Newest first. With a search, only sessions that contain every word. */
+export async function listDebates(q = ""): Promise<{ items: DebateSummary[]; keep: number }> {
+  return getJson(`/api/history${q.trim() ? `?q=${encodeURIComponent(q.trim())}` : ""}`);
+}
+
+export async function getDebate(id: string): Promise<Debate> {
+  return getJson(`/api/history/${encodeURIComponent(id)}`);
+}
+
+export async function deleteDebate(id: string) {
+  await getJson(`/api/history/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+/** Moves debates kept in this browser (before accounts) into the account, once. */
+export async function moveOldDebates() {
+  if (typeof window === "undefined") return;
+  const raw = localStorage.getItem(OLD_KEY);
+  if (!raw) return;
+  try {
+    const list = JSON.parse(raw) as Debate[];
+    if (Array.isArray(list)) {
+      // Oldest first, so the newest stay if the plan keeps only a few.
+      for (const d of [...list].sort((a, b) => a.startedAt - b.startedAt)) await post({ ...d, kind: d.kind ?? "live" });
     }
+  } catch {
+    // Unreadable: nothing to move.
   }
-  localStorage.removeItem(KEY);
-}
-
-/** Newest first. */
-export function listDebates(): Debate[] {
-  return readAll().sort((a, b) => b.startedAt - a.startedAt);
-}
-
-export function getDebate(id: string): Debate | null {
-  return readAll().find((d) => d.id === id) ?? null;
-}
-
-/** Saves (or updates) a debate. Debates with nothing in them are not saved. */
-export function saveDebate(d: Debate) {
-  if (!d.lines.length && !d.comebacks.length && !d.facts.length) return;
-  const trimmed: Debate = { ...d, lines: d.lines.slice(-MAX_LINES) };
-  const others = readAll().filter((x) => x.id !== d.id);
-  writeAll([trimmed, ...others].sort((a, b) => b.startedAt - a.startedAt));
-}
-
-export function deleteDebate(id: string) {
-  writeAll(readAll().filter((d) => d.id !== id));
+  localStorage.removeItem(OLD_KEY);
 }
 
 export function newDebateId() {
@@ -90,10 +152,15 @@ export function speakerName(sp: number | undefined, me: number | null) {
 /** Plain-text copy of a whole debate, for sharing or pasting into notes. */
 export function debateAsText(d: Debate) {
   const out: string[] = [];
-  out.push(`Debate: ${d.topic || "(no topic)"}`);
+  const label = d.kind === "fact" ? "Fact check" : d.kind === "prep" ? "Prep" : "Debate";
+  out.push(`${label}: ${d.topic || "(no topic)"}`);
   if (d.side) out.push(`My side: ${d.side}`);
   out.push(new Date(d.startedAt).toLocaleString());
-  out.push("", "TRANSCRIPT");
+  if (d.prep) {
+    if (d.notes) out.push("", `Notes: ${d.notes}`);
+    out.push("", "PREP SHEET", d.prep.replace(/\*\*/g, ""));
+  }
+  if (d.lines.length) out.push("", "TRANSCRIPT");
   let prev: number | undefined | null = null;
   for (const l of d.lines) {
     const name = speakerName(l.speaker, d.me);
