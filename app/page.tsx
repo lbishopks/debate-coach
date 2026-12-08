@@ -781,6 +781,16 @@ export default function Home() {
   const [drawerList, setDrawerList] = useState<DebateSummary[] | null>(null);
   const [killCopied, setKillCopied] = useState(0);
   const [micLock, setMicLock] = useState(false);
+  type Used = { t: number; text: string; label: string };
+  const [usedLog, setUsedLog] = useState<Used[]>([]);
+  const [followUp, setFollowUp] = useState<Used | null>(null); // waiting for their reply to this
+  const [replyMode, setReplyMode] = useState<"" | "type" | "rec" | "pick">("");
+  const [picked, setPicked] = useState<PlayItem | null>(null); // their argument picked from the playbook: its ready answer shows at once
+  const [replyText, setReplyText] = useState("");
+  const [replyErr, setReplyErr] = useState("");
+  const recSinceRef = useRef(0);
+  const exchRef = useRef<{ t: number; me: string; reply: number; end: number; them: string }[]>([]); // used answer + their reply
+  const recWasOnRef = useRef(false);
   const micDownAt = useRef(0);
   const micTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const chatRef = useRef<HTMLElement>(null);
@@ -1623,15 +1633,6 @@ export default function Home() {
   };
 
   // ----- Used an answer: ask what they said back, then answer that (keeps the debate going) -----
-  type Used = { t: number; text: string; label: string };
-  const [usedLog, setUsedLog] = useState<Used[]>([]);
-  const [followUp, setFollowUp] = useState<Used | null>(null); // waiting for their reply to this
-  const [replyMode, setReplyMode] = useState<"" | "type" | "rec" | "pick">("");
-  const [picked, setPicked] = useState<PlayItem | null>(null); // their argument picked from the playbook: its ready answer shows at once
-  const [replyText, setReplyText] = useState("");
-  const [replyErr, setReplyErr] = useState("");
-  const recSinceRef = useRef(0);
-  const recWasOnRef = useRef(false);
   const markUsed = (text: string, label: string) => {
     const u = { t: Date.now(), text: plain(text), label };
     setUsedLog((l) => [...l, u].slice(-40));
@@ -1653,17 +1654,23 @@ export default function Home() {
     return [...linesRef.current].reverse().find((l) => l.speaker !== undefined && l.speaker !== m)?.speaker ?? (m === 0 ? 1 : 0);
   };
   /** Answers the opponent's reply to what the user just used. */
-  const answerReply = (reply: string, addLine: boolean) => {
+  const answerReply = (reply: string, addLine: boolean, heardFrom = 0) => {
     const u = followUp;
     if (!reply.trim() || !u) return;
     const t = Date.now();
     if (addLine) setLines((l) => [...l, { t, text: reply.trim(), speaker: theirSpeaker() }].slice(-300));
     // What was said before they used it (for context), then the exchange itself in order.
+    // Earlier back-and-forth is labeled ME / OPPONENT 1 so the AI knows who said what.
     const m = meRef.current;
-    const before = linesRef.current
-      .filter((l) => l.t >= Math.max(u.t - 90_000, cutRef.current) && l.t < u.t)
-      .map((l) => (l.speaker === undefined ? l.text : `${label(l.speaker, m)}: ${l.text}`))
+    const from = Math.max(u.t - 120_000, cutRef.current);
+    const before = [
+      ...linesRef.current.filter((l) => l.t >= from && l.t < u.t && !exchRef.current.some((x) => l.t >= x.reply && l.t <= x.end)).map((l) => ({ t: l.t, s: l.speaker === undefined ? l.text : `${label(l.speaker, m)}: ${l.text}` })),
+      ...exchRef.current.filter((x) => x.t >= from && x.t < u.t).flatMap((x) => [{ t: x.t, s: `ME: ${x.me}` }, { t: x.reply, s: `OPPONENT 1: ${x.them}` }]),
+    ]
+      .sort((a, b) => a.t - b.t)
+      .map((x) => x.s)
       .join("\n");
+    exchRef.current = [...exchRef.current, { t: u.t, me: u.text, reply: heardFrom || t, end: t, them: reply.trim() }].slice(-10);
     const transcript = `${before ? before + "\n" : ""}ME: ${u.text}\nOPPONENT 1: ${reply.trim()}`;
     lastSentRef.current = t;
     lastCallRef.current = t;
@@ -1692,7 +1699,7 @@ export default function Home() {
           setReplyErr("Didn't catch anything. Record again, or type it.");
           return;
         }
-        answerReply(heard, false);
+        answerReply(heard, false, since - 500);
       }, 400);
     }, 900); // let the last words arrive
   };
@@ -1952,7 +1959,7 @@ export default function Home() {
           if (c.type === "heard")
             return (
               <div key={`h${c.t}`} className={`cl-msg heard ${c.sp !== undefined && c.sp === mine ? "mine" : ""}`}>
-                <span className="who">🎙 {heardName(c.sp)}</span>
+                <span className="who">{exchRef.current.some((x) => c.t >= x.reply && c.t <= x.end) ? "🗣 They said back" : `🎙 ${heardName(c.sp)}`}</span>
                 {c.text}
               </div>
             );
