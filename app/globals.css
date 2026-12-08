@@ -472,3 +472,43 @@ textarea.beliefs { min-height: 70px; }
 .cl-live-line.mine b { color: var(--accent2); }
 .cl-live-line.interim { opacity: .6; font-style: italic; }
 .cl-live-line.muted { color: var(--muted); }
+
+/* ===== Tap-first live screen ===== */
+.tf-top { display: block; flex: none; margin: 0; padding: 8px 12px 6px; border-bottom: 1px solid var(--line); background: var(--bg); max-height: 60vh; overflow-y: auto; }
+.tf-subject { flex: none; background: rgba(124,92,255,.14); border: 1px solid rgba(124,92,255,.6); color: var(--text); border-radius: 12px; padding: 8px 10px; font-size: 13px; font-weight: 700; cursor: pointer; white-space: nowrap; }
+.tf-main { flex: 1; min-height: 0; overflow-y: auto; padding: 12px; -webkit-overflow-scrolling: touch; }
+.tf-q { font-size: 18px; font-weight: 800; margin: 2px 0 10px; }
+.tf-q span { color: var(--muted); font-weight: 600; font-size: 14px; }
+.tf-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+@media (min-width: 700px) { .tf-grid { grid-template-columns: 1fr 1fr 1fr; } }
+.tf-arg { min-height: 74px; text-align: left; background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; font-size: 15px; font-weight: 600; line-height: 1.3; cursor: pointer; display: flex; flex-direction: column; justify-content: center; gap: 3px; }
+.tf-arg:active { transform: scale(.98); border-color: var(--accent2); }
+.tf-arg.heard { border: 2px solid var(--accent2); background: rgba(37,208,196,.10); grid-column: 1 / -1; }
+.tf-arg small { font-size: 11px; font-weight: 800; color: var(--accent2); text-transform: uppercase; letter-spacing: .03em; }
+.tf-arg.skeleton { background: linear-gradient(90deg, var(--panel2), #2a2f3a, var(--panel2)); background-size: 200% 100%; animation: shimmer 1.2s infinite linear; cursor: default; }
+@keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+.tf-card { display: flex; flex-direction: column; gap: 10px; }
+.tf-trail { border-left: 3px solid var(--line); padding-left: 10px; font-size: 13px; color: var(--muted); }
+.tf-trail p { margin: 0 0 6px; }
+.tf-they { margin: 0; font-size: 16px; color: #c9ced8; }
+.tf-they span { font-size: 11px; font-weight: 800; color: var(--accent); text-transform: uppercase; letter-spacing: .04em; margin-right: 4px; }
+.tf-kill { text-align: left; background: rgba(37,208,196,.10); border: 2px solid var(--accent2); border-radius: 16px; padding: 12px 14px; color: var(--text); cursor: pointer; display: flex; flex-direction: column; gap: 6px; }
+.tf-kill.copied { background: rgba(37,208,196,.22); }
+.tf-kill-tag { font-size: 12px; font-weight: 800; color: var(--accent2); letter-spacing: .03em; }
+.tf-kill-text { font-size: clamp(22px, 5.4vw, 32px); line-height: 1.25; font-weight: 600; }
+.tf-corner { text-align: left; background: var(--panel2); border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; color: var(--text); font-size: 17px; line-height: 1.35; cursor: pointer; }
+.tf-corner .tf-corner-tag { display: block; font-size: 12px; font-weight: 800; color: var(--warn); margin-bottom: 2px; }
+.tf-extra { margin: 0; padding-left: 18px; color: #c9ced8; font-size: 14px; }
+.tf-actions { display: grid; grid-template-columns: 1.4fr 1fr; gap: 8px; margin-top: 4px; }
+.tf-actions .btn { min-height: 52px; font-size: 16px; font-weight: 800; }
+.tf-you { margin: -4px 0 10px; }
+.tf-log { padding: 0; }
+.tf-back { align-self: flex-start; margin-bottom: 6px; }
+.tf-also { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; font-size: 12px; color: var(--muted); }
+.tf-also button { background: var(--panel2); border: 1px solid var(--line); color: var(--text); border-radius: 999px; padding: 6px 10px; font-size: 13px; cursor: pointer; }
+.tf-menu { display: flex; flex-direction: column; gap: 4px; margin: 6px 0 10px; }
+.tf-menu button { text-align: left; background: var(--panel2); border: 1px solid var(--line); color: var(--text); border-radius: 12px; padding: 11px 12px; font-size: 15px; cursor: pointer; }
+.tf-menu button:disabled { opacity: .5; }
+.tf-menu-star { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--muted); padding: 4px 2px; }
+.tf-menu-h { font-size: 15px; margin-top: 4px; }
+.tf-top .cl-panel { margin-top: 8px; }

@@ -37,6 +37,19 @@ Rules:
 - Attack arguments, not people. No slurs or insults about religion, race or identity.
 - Plain words. No preamble.`;
 
+// The opponent just said something: give the debater the reply that wins the exchange.
+const REBUT = `You help a debater in the middle of a live debate. The OPPONENT just said what is quoted below. Give the debater the best reply to say out loud right now.
+Reply in EXACTLY this format, nothing else:
+ANSWER: <the kill shot: a short, sharp reply that wins this exchange, under 35 words, 1-3 key words in **bold**>
+- Corner them: <one question under 18 words that exposes their weak spot>
+- <optional: one fact that backs the reply, under 15 words, number in **bold**>
+DATE: <how current that fact is; empty if none>
+Rules:
+- Answer what they just said, using the exchange so far when it is given.
+- Only search the web if a current number or fact is needed; most replies need no search.
+- Honest: no made-up facts or quotes. Attack arguments, not people. No slurs or insults about religion, race or identity.
+- Plain words. No preamble.`;
+
 function parse(text: string) {
   const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
   const answer = (lines.find((l) => l.startsWith("ANSWER:")) ?? lines[0] ?? "").replace(/^ANSWER:\s*/, "");
@@ -48,14 +61,19 @@ function parse(text: string) {
   return { answer, points, date };
 }
 
+type Kind = "question" | "argument" | "rebut";
+const systemFor = (kind: Kind, prefs: ReturnType<typeof cleanPrefs>) =>
+  kind === "argument" ? `${ARGUMENT}\nThe debater's style: ${comebackStyleText(prefs)}` : kind === "rebut" ? `${REBUT}\nThe debater's style: ${comebackStyleText(prefs)}` : SYSTEM;
+const label = (kind: Kind) => (kind === "argument" ? "My argument" : kind === "rebut" ? "The opponent just said" : "Question");
+
 export async function POST(req: Request) {
   const body = await req.json().catch(() => ({}));
   const question = clip(body.question, 600);
-  const kind = body.kind === "argument" ? "argument" : "question";
+  const kind: Kind = body.kind === "argument" ? "argument" : body.kind === "rebut" ? "rebut" : "question";
   if (!question) return NextResponse.json({ error: "Type a question first." }, { status: 400 });
   const topic = clip(body.topic, 300);
   const side = clip(body.side, 300);
-  const heard = clip(body.heard, 1500);
+  const heard = clip(body.heard, 2500);
   const prefs = cleanPrefs(body.prefs);
   const who = await allow("live");
   if (who instanceof NextResponse) return who;
@@ -67,7 +85,7 @@ export async function POST(req: Request) {
     return NextResponse.json({
       demo: true,
       question,
-      answer: kind === "argument" ? `Demo: your point, **sharper**: ${question}` : "Demo mode: **no real answer** without an API key.",
+      answer: kind === "argument" ? `Demo: your point, **sharper**: ${question}` : kind === "rebut" ? "Demo: that claim needs **evidence**. Where is it?" : "Demo mode: **no real answer** without an API key.",
       points: ["Add an API key to get **real answers** with sources"],
       date: "",
       sources: [],
@@ -84,7 +102,7 @@ export async function POST(req: Request) {
         content:
           `Debate topic: ${topic || "(not given)"}\nMy side: ${side || "(not given)"}\n` +
           (heard ? `Just heard in the debate: """${heard}"""\n` : "") +
-          `Answer in ${prefs.language}.\n\n${kind === "argument" ? "My argument" : "Question"}: ${question}`,
+          `Answer in ${prefs.language}.\n\n${label(kind)}: ${question}`,
       },
     ];
     let res: Anthropic.Beta.Messages.BetaMessage | null = null;
@@ -94,7 +112,7 @@ export async function POST(req: Request) {
         model: LIVE_MODEL,
         max_tokens: 3000,
         output_config: { effort: "low" },
-        system: `${kind === "argument" ? `${ARGUMENT}\nThe debater's style: ${comebackStyleText(prefs)}` : SYSTEM}\nToday is ${new Date().toDateString()}.`,
+        system: `${systemFor(kind, prefs)}\nToday is ${new Date().toDateString()}.`,
         tools: [{ type: "web_search_20260318", name: "web_search", max_uses: 2 }],
         messages,
       });
@@ -117,7 +135,7 @@ export async function POST(req: Request) {
  * Same answer, streamed so the first words show within about a second. Sends one JSON object per
  * line: {"t":"text","text":"..."} as words arrive, then {"t":"done",...answer} or {"t":"error",...}.
  */
-function streamAnswer(uid: string, question: string, kind: "question" | "argument", topic: string, side: string, heard: string, prefs: ReturnType<typeof cleanPrefs>) {
+function streamAnswer(uid: string, question: string, kind: Kind, topic: string, side: string, heard: string, prefs: ReturnType<typeof cleanPrefs>) {
   const enc = new TextEncoder();
   const body = new ReadableStream({
     async start(ctrl) {
@@ -129,7 +147,7 @@ function streamAnswer(uid: string, question: string, kind: "question" | "argumen
           content:
             `Debate topic: ${topic || "(not given)"}\nMy side: ${side || "(not given)"}\n` +
             (heard ? `Just heard in the debate: """${heard}"""\n` : "") +
-            `Answer in ${prefs.language}.\n\n${kind === "argument" ? "My argument" : "Question"}: ${question}`,
+            `Answer in ${prefs.language}.\n\n${label(kind)}: ${question}`,
         },
       ];
       let res: Anthropic.Beta.Messages.BetaMessage | null = null;
@@ -142,7 +160,7 @@ function streamAnswer(uid: string, question: string, kind: "question" | "argumen
             model: LIVE_MODEL,
             max_tokens: 3000,
             output_config: { effort: "low" },
-            system: `${kind === "argument" ? `${ARGUMENT}\nThe debater's style: ${comebackStyleText(prefs)}` : SYSTEM}\nToday is ${new Date().toDateString()}.`,
+            system: `${systemFor(kind, prefs)}\nToday is ${new Date().toDateString()}.`,
             tools: [{ type: "web_search_20260318", name: "web_search", max_uses: 2 }],
             messages,
           });
