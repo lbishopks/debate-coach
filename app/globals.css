@@ -323,3 +323,22 @@ textarea.beliefs { min-height: 70px; }
 .star-btn.on { color: #ffc940; border-color: #ffc940; }
 .livebar .star-btn { width: 40px; height: 40px; font-size: 20px; }
 .chip.starred { border-color: #ffc94088; color: #ffd76a; }
+
+/* ---- Win faster: meter, kill shot, fallacy, contradiction, gotchas ---- */
+.meter { margin-bottom: 10px; }
+.meter-top { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; font-size: 13px; }
+.meter-top b { font-weight: 800; color: var(--muted); }
+.meter-top b.up { color: var(--good); }
+.meter-top b.down { color: var(--accent); }
+.meter-top .push { color: var(--text); }
+.meter-bar { height: 6px; border-radius: 99px; background: rgba(255,90,90,.35); overflow: hidden; margin-top: 5px; }
+.meter-bar span { display: block; height: 100%; background: var(--good); border-radius: 99px; transition: width .5s ease; }
+.alert { border-radius: 14px; padding: 8px 10px 4px; margin-bottom: 10px; animation: fadein .25s ease; }
+.alert-head { font-size: 13px; font-weight: 800; margin-bottom: 4px; }
+.alert.fallacy { border: 1px solid rgba(245,177,61,.6); background: rgba(245,177,61,.08); }
+.alert.fallacy .alert-head { color: var(--warn); }
+.alert.contra { border: 1px solid rgba(124,92,255,.7); background: rgba(124,92,255,.1); }
+.alert.contra .alert-head { color: #b9a6ff; }
+.alert .quote { margin: 0 0 6px; font-size: 13px; color: var(--muted); line-height: 1.4; }
+.gotchas { margin-top: 10px; }
+.gotcha-head { font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; color: var(--accent2); margin-bottom: 4px; }
