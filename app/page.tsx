@@ -179,10 +179,10 @@ export default function Home() {
   const [lines, setLines] = useState<Line[]>([]);
   const [interim, setInterim] = useState("");
   const [batches, setBatches] = useState<Batch[]>([]);
-  const claimsRef = useRef<string[]>([]);
+  const claimsRef = useRef<string[]>([]); // the opponent's claims so far this debate (for the contradiction catcher)
   // Opponent playbook: their usual arguments with ready answers, loaded once per topic (shared cache).
   const [playbook, setPlaybook] = useState<{ key: string; items: PlayItem[] } | null>(null);
-  const playCacheRef = useRef(new Map<string, PlayItem[]>()); // the opponent's claims so far this debate (for the contradiction catcher)
+  const playCacheRef = useRef(new Map<string, PlayItem[]>());
   const [liveBusy, setLiveBusy] = useState(false);
   const [liveErr, setLiveErr] = useState("");
   const [points, setPoints] = useState<string[]>([]);
