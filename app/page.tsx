@@ -524,7 +524,8 @@ export default function Home() {
     return null;
   };
   const startListening = async () => {
-    if (wantRef.current) return;
+    if (wantRef.current && (recRef.current || dgRef.current)) return; // already on
+    wantRef.current = false;
     const gen = startGenRef.current;
     const fetchToken = async (): Promise<string | null> => {
       try {
@@ -606,34 +607,67 @@ export default function Home() {
       }
       setInterim(live);
     };
+    // Phones stop the browser's listening after a pause or a time limit. It restarts on its own while
+    // the user wants it; if the phone won't allow that without a tap, the button goes back to "Tap".
+    let quick = 0;
+    let startedAt = 0;
+    let byTap = true; // this start came from the user's tap (not an automatic restart)
+    let gotStart = false;
+    const isCurrent = () => recRef.current === rec && wantRef.current;
+    const pause = (msg: string) => {
+      if (recRef.current !== rec) return;
+      recRef.current = null;
+      wantRef.current = false;
+      try { rec.abort(); } catch { /* already stopped */ }
+      setListening(false);
+      setMicLock(false);
+      setInterim("");
+      setLiveErr(msg);
+    };
+    let tries = 0;
+    const begin = () => {
+      const attempt = ++tries;
+      gotStart = false;
+      startedAt = Date.now();
+      try {
+        rec.start();
+      } catch {
+        return false;
+      }
+      // If the phone doesn't actually start within a moment, say so instead of looking "on".
+      setTimeout(() => {
+        if (isCurrent() && attempt === tries && !gotStart) pause(byTap ? "Couldn't start the mic. Tap 🎙 again." : "The mic paused. Tap 🎙 to keep listening.");
+      }, 2500);
+      return true;
+    };
+    rec.onstart = () => {
+      gotStart = true;
+    };
     rec.onerror = (ev: Recognizer) => {
+      if (recRef.current !== rec) return;
       if (ev.error === "not-allowed" || ev.error === "service-not-allowed") {
-        setLiveErr("Microphone blocked. Allow mic access for this site in your browser settings, then tap 🎙 again.");
-        wantRef.current = false;
-        setListening(false);
+        // After an automatic restart this usually means the phone wants a fresh tap, not that the mic is blocked.
+        pause(byTap ? "Microphone blocked. Allow mic access for this site in your browser settings, then tap 🎙 again." : "The mic paused. Tap 🎙 to keep listening.");
       } else if (ev.error === "audio-capture") {
-        setLiveErr("No microphone found. Check that no other app is using it, then tap 🎙 again.");
+        pause("No microphone found. Check that no other app is using it, then tap 🎙 again.");
       } else if (ev.error === "network") {
         setLiveErr("Listening needs internet. Check your connection.");
       }
     };
-    // Browsers stop listening every so often; restart while the user still wants it.
     rec.onend = () => {
-      if (wantRef.current) {
-        try {
-          rec.start();
-        } catch {
-          /* already started */
-        }
-      }
+      if (!isCurrent()) return; // stopped on purpose, or an older session
+      // Normal: the phone ends a session after a pause. A problem: sessions that end right away, again and again.
+      quick = Date.now() - startedAt < 1000 ? quick + 1 : 0;
+      if (quick >= 5) return pause("The mic keeps stopping. Tap 🎙 to start it again.");
+      byTap = false;
+      if (!begin()) pause("The mic paused. Tap 🎙 to keep listening.");
     };
     recRef.current = rec;
     wantRef.current = true;
     lastSentRef.current = Date.now();
     setLiveErr("");
-    try {
-      rec.start();
-    } catch {
+    if (!begin()) {
+      recRef.current = null;
       wantRef.current = false;
       setLiveErr("Couldn't start the mic. Tap 🎙 again.");
       return;
@@ -656,8 +690,9 @@ export default function Home() {
   const stopListening = () => {
     startGenRef.current++;
     wantRef.current = false;
-    recRef.current?.stop();
+    const r = recRef.current;
     recRef.current = null;
+    try { r?.stop(); } catch { /* already stopped */ }
     dgRef.current?.stop();
     dgRef.current = null;
     setListening(false);
