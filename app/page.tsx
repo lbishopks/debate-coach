@@ -305,7 +305,7 @@ export default function Home() {
       } catch {
         wantRef.current = false;
         dg.stop();
-        setLiveErr("Microphone blocked. Allow mic access for this site in your browser settings, then tap Resume.");
+        setLiveErr("Microphone blocked. Allow mic access for this site in your browser settings, then tap Start listening.");
       }
       return;
     }
@@ -329,7 +329,7 @@ export default function Home() {
     };
     rec.onerror = (ev: Recognizer) => {
       if (ev.error === "not-allowed" || ev.error === "service-not-allowed") {
-        setLiveErr("Microphone blocked. Allow mic access for this site in your browser settings, then tap Resume.");
+        setLiveErr("Microphone blocked. Allow mic access for this site in your browser settings, then tap Start listening.");
         wantRef.current = false;
         setListening(false);
       }
@@ -438,6 +438,10 @@ export default function Home() {
   };
 
   const [editing, setEditing] = useState(false);
+  const [showHowTo, setShowHowTo] = useState(false);
+  useEffect(() => {
+    if (!localStorage.getItem("dc.howto")) setShowHowTo(true);
+  }, []);
 
   // Speakers heard so far (Deepgram mode), with the last thing each one said.
   const speakers: { sp: number; last: string }[] = [];
@@ -608,18 +612,41 @@ export default function Home() {
   return (
     <div className="wrap live-wrap">
       <div className="livebar">
-        <button className="link" onClick={endDebate} title="End debate">✕</button>
         <button className="topic link" style={{ textAlign: "left", color: "inherit" }} onClick={() => setEditing((e) => !e)}>
           <b>{topic || "Live debate"}</b>
           <span>{side ? `You: ${side} · ` : ""}✎ change topic</span>
         </button>
         {supported && (
-          <button className="pill" onClick={listening ? stopListening : startListening}>
-            <span className={`dot ${listening ? "live" : ""}`} />
-            {listening ? "Listening" : "Paused · Resume"}
+          <button
+            className={`listen-btn ${listening ? "on" : ""}`}
+            onClick={listening ? stopListening : startListening}
+            aria-label={listening ? "Stop listening" : "Start listening"}
+          >
+            {listening ? <><span className="sq" /> Stop listening</> : <>● Start listening</>}
           </button>
         )}
+        <button className="end-btn" onClick={endDebate} title="End debate">End</button>
       </div>
+      {supported && (
+        <div className={`listen-status ${listening ? "on" : ""}`}>
+          <span className={`dot ${listening ? "live" : ""}`} />
+          {listening
+            ? "Listening to the room. Tap Stop listening to pause the mic."
+            : "Mic is off. Tap Start listening to turn it on."}
+        </div>
+      )}
+      {showHowTo && (
+        <div className="howto">
+          <b>How this screen works</b>
+          <ul>
+            <li><b>Start / Stop listening</b> (top right) turns the mic on and off. Your debate stays on screen.</li>
+            <li><b>Tap a comeback</b> to copy it, then paste it in TikTok.</li>
+            <li><b>Tap the topic</b> to change it mid-debate.</li>
+            <li><b>End</b> stops listening and takes you back to the start.</li>
+          </ul>
+          <button className="btn small" onClick={() => { setShowHowTo(false); localStorage.setItem("dc.howto", "1"); }}>Got it</button>
+        </div>
+      )}
 
       {demo && <p style={{ margin: "0 0 10px" }}>{demoBadge}</p>}
       {editing && (
@@ -668,7 +695,7 @@ export default function Home() {
             <div className="empty">
               {listening
                 ? `Listening… Your first comebacks show up within ${every} seconds of them talking.`
-                : "Type what they said below, or tap Resume to listen."}
+                : "Type what they said below, or tap Start listening."}
               <br />Tap any comeback to copy it.
             </div>
           )}
