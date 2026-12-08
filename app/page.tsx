@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { SignInButton, SignUpButton, UserButton, useAuth, useClerk } from "@clerk/nextjs";
 import Link from "next/link";
-import { CopyCard, FactResult, Rich, type Fact } from "@/components/Cards";
+import { CopyCard, FactResult, Rich, Sheet, type Fact } from "@/components/Cards";
 import { FeedbackProvider, Vote } from "@/components/Feedback";
 import { type Pin, PinButton, PinProvider, PinnedStrip } from "@/components/Pins";
 import { DeepgramListener, type Segment } from "@/lib/deepgram";
@@ -77,33 +77,6 @@ const hours = (min: number) => {
 };
 const money = (cents: number) => (cents ? `$${(cents / 100).toFixed(2).replace(/\.00$/, "")}` : "$0");
 
-/** Tiny Markdown renderer for the prep sheet: headings, bullets, bold. */
-function Sheet({ md }: { md: string }) {
-  const bold = (s: string) =>
-    s.split(/(\*\*[^*]+\*\*)/g).map((p, i) =>
-      p.startsWith("**") ? <strong key={i}>{p.slice(2, -2)}</strong> : <span key={i}>{p}</span>
-    );
-  const out: React.ReactNode[] = [];
-  let list: string[] = [];
-  const flush = () => {
-    if (list.length) out.push(<ul key={out.length}>{list.map((l, i) => <li key={i}>{bold(l)}</li>)}</ul>);
-    list = [];
-  };
-  for (const raw of md.split("\n")) {
-    const line = raw.trim();
-    if (/^#{1,4}\s/.test(line)) {
-      flush();
-      out.push(<h2 key={out.length}>{line.replace(/^#+\s*/, "")}</h2>);
-    } else if (/^([-*]|\d+\.)\s/.test(line)) {
-      list.push(line.replace(/^([-*]|\d+\.)\s*/, ""));
-    } else if (line) {
-      flush();
-      out.push(<p key={out.length}>{bold(line)}</p>);
-    }
-  }
-  flush();
-  return <div className="sheet">{out}</div>;
-}
 
 export default function Home() {
   const { isLoaded, isSignedIn } = useAuth();
@@ -623,7 +596,7 @@ export default function Home() {
 
   const endDebate = () => {
     stopListening();
-    saveHistory();
+    saveHistory(true);
     debateRef.current = null;
     setScreen("setup");
   };
@@ -685,6 +658,12 @@ export default function Home() {
     getComebacks(recentText() || linesRef.current.filter((l) => l.t >= cutRef.current).slice(-5).map((l) => l.text).join(" "));
   };
 
+  /** Saves a fact check or prep sheet made outside a live debate as its own history entry. */
+  const saveSingle = (kind: "fact" | "prep", title: string, extra: Partial<Debate>) => {
+    const now = Date.now();
+    saveDebate({ id: newDebateId(), kind, startedAt: now, endedAt: now, topic: title.slice(0, 200), side: kind === "prep" ? side : "", me: null, lines: [], comebacks: [], facts: [], ...extra }, true);
+  };
+
   // ----- Fact check -----
   const [claim, setClaim] = useState("");
   const [fact, setFact] = useState<Fact | null>(null);
@@ -704,6 +683,7 @@ export default function Home() {
       const data = await api<Fact>("/api/factcheck", { claim: text, prefs });
       setDemo(Boolean(data.demo));
       if (askedIn) ownerRef.current.set(data, askedIn);
+      else saveSingle("fact", data.claim || text, { facts: [{ t: Date.now(), claim: data.claim || text, verdict: data.verdict, key: data.key, date: data.date, why: data.why, sources: data.sources }] });
       setFact(data);
     } catch (e) {
       setFactErr((e as Error).message);
@@ -801,6 +781,7 @@ export default function Home() {
       const data = await api<{ sheet: string }>("/api/prep", { topic, side, notes, prefs });
       setDemo(Boolean(data.demo));
       setSheet(data.sheet);
+      saveSingle("prep", topic, { prep: data.sheet, notes: notes.trim() || undefined });
     } catch (e) {
       setPrepErr((e as Error).message);
       setPrepUpgrade(e instanceof ApiError && e.upgrade);
@@ -859,24 +840,27 @@ export default function Home() {
   const startHistory = () => {
     if (debateRef.current) return;
     const now = Date.now();
-    debateRef.current = { id: newDebateId(), startedAt: now, endedAt: now, topic, side, me: mine, lines: [], comebacks: [], facts: [], pins: pins.map((p) => p.text) };
+    debateRef.current = { id: newDebateId(), kind: "live", startedAt: now, endedAt: now, topic, side, me: mine, lines: [], comebacks: [], facts: [], pins: pins.map((p) => p.text) };
   };
-  const saveHistory = useCallback(() => {
+  const saveHistory = useCallback((now = false) => {
     const d = debateRef.current;
     if (!d) return;
     d.endedAt = Date.now();
-    saveDebate(d);
+    saveDebate(d, now);
   }, []);
 
   useEffect(() => {
     const d = debateRef.current;
     if (!d) return;
+    let added = false;
     for (const l of lines) {
       if (loggedRef.current.has(l)) continue;
       loggedRef.current.add(l);
       d.lines.push({ t: l.t, text: l.text, speaker: l.speaker });
+      added = true;
     }
-  }, [lines]);
+    if (added) saveHistory(); // grouped: sent every few seconds at most
+  }, [lines, saveHistory]);
 
   useEffect(() => {
     const d = debateRef.current;
@@ -911,12 +895,13 @@ export default function Home() {
   // Save if the tab is closed or hidden mid-debate.
   useEffect(() => {
     const onHide = () => {
-      if (document.visibilityState === "hidden") saveHistory();
+      if (document.visibilityState === "hidden") saveHistory(true);
     };
-    window.addEventListener("pagehide", saveHistory);
+    const onClose = () => saveHistory(true);
+    window.addEventListener("pagehide", onClose);
     document.addEventListener("visibilitychange", onHide);
     return () => {
-      window.removeEventListener("pagehide", saveHistory);
+      window.removeEventListener("pagehide", onClose);
       document.removeEventListener("visibilitychange", onHide);
     };
   }, [saveHistory]);

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { type FbKind, Vote, useFeedbackOn, useSendFeedback } from "@/components/Feedback";
 import { PinButton, usePin } from "@/components/Pins";
 
@@ -104,3 +104,31 @@ export function FactResult({ fact }: { fact: Fact }) {
   );
 }
 
+
+/** Tiny Markdown renderer for the prep sheet: headings, bullets, bold. */
+export function Sheet({ md }: { md: string }) {
+  const bold = (s: string) =>
+    s.split(/(\*\*[^*]+\*\*)/g).map((p, i) =>
+      p.startsWith("**") ? <strong key={i}>{p.slice(2, -2)}</strong> : <span key={i}>{p}</span>
+    );
+  const out: ReactNode[] = [];
+  let list: string[] = [];
+  const flush = () => {
+    if (list.length) out.push(<ul key={out.length}>{list.map((l, i) => <li key={i}>{bold(l)}</li>)}</ul>);
+    list = [];
+  };
+  for (const raw of md.split("\n")) {
+    const line = raw.trim();
+    if (/^#{1,4}\s/.test(line)) {
+      flush();
+      out.push(<h2 key={out.length}>{line.replace(/^#+\s*/, "")}</h2>);
+    } else if (/^([-*]|\d+\.)\s/.test(line)) {
+      list.push(line.replace(/^([-*]|\d+\.)\s*/, ""));
+    } else if (line) {
+      flush();
+      out.push(<p key={out.length}>{bold(line)}</p>);
+    }
+  }
+  flush();
+  return <div className="sheet">{out}</div>;
+}

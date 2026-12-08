@@ -278,6 +278,11 @@ textarea.beliefs { min-height: 70px; }
 .grid > * { min-width: 0; }
 .account-row { margin-top: 10px; }
 
+/* History search */
+.hist-search { width: 100%; font-size: 16px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel); color: var(--text); margin-bottom: 12px; }
+.hist-item .hist-snippet { display: block; margin-top: 6px; color: var(--text); opacity: 0.85; }
+.hist-snippet mark { background: rgba(255, 210, 80, 0.35); color: inherit; border-radius: 3px; padding: 0 2px; }
+.hist-fact .cb .text { white-space: pre-line; }
 /* New subject button (live dock) */
 .dock .btn.subject-btn { background: #2a2140; border-color: #7c5cff; color: #e7defc; }
 @media (max-width: 520px) { .dock .inner { gap: 6px; } .dock .btn { padding: 13px 6px; font-size: 14px; } }
