@@ -220,3 +220,33 @@ a.link { text-decoration: none; }
 .factbox h2 { font-size: 15px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
 .hist-item b { color: var(--text); }
 a.btn { color: inherit; text-decoration: none; } a.btn.primary { color: #fff; }
+
+/* ---- one-tap feedback ---- */
+.cb-wrap { position: relative; }
+.cb-wrap.has-vote .cb .tap { right: 96px; }
+.cb-wrap > .vote { position: absolute; top: 6px; right: 8px; z-index: 2; }
+.vote { display: inline-flex; align-items: center; gap: 4px; position: relative; }
+.vote > button { width: 38px; height: 34px; border-radius: 10px; border: 1px solid transparent; background: transparent; font-size: 17px; cursor: pointer;
+  filter: grayscale(1); opacity: .55; padding: 0; }
+.vote > button:hover { opacity: .9; }
+.vote > button.on { filter: none; opacity: 1; background: rgba(37,208,196,.15); border-color: rgba(37,208,196,.5); }
+.vote > button.on.down { background: rgba(255,90,90,.12); border-color: rgba(255,90,90,.5); }
+.vote .why { position: absolute; top: 38px; right: 0; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; width: 260px; z-index: 5;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.4); }
+.vote .why button { padding: 7px 10px; border-radius: 99px; border: 1px solid var(--line); background: var(--panel2); font-size: 13px; cursor: pointer; }
+.vote .thanks { position: absolute; top: 38px; right: 0; font-size: 11px; color: var(--good); white-space: nowrap; }
+.vote.compact > button { width: 30px; height: 28px; font-size: 14px; }
+.points li { display: flex; align-items: center; gap: 6px; }
+.points li .pt-text { flex: 1; }
+.points ol { padding-left: 0; list-style: none; counter-reset: pt; }
+.points li::before { counter-increment: pt; content: counter(pt) "."; color: var(--warn); font-weight: 800; min-width: 18px; }
+.fb-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+.fb-stat p { margin: 4px 0 0; color: var(--muted); font-size: 14px; }
+.fb-rate { font-size: 34px; font-weight: 800; }
+.fb-rate span { font-size: 13px; color: var(--muted); font-weight: 600; margin-left: 6px; }
+.fb-row { font-size: 14px; line-height: 1.4; margin: 0 0 10px; }
+.points-head .refresh { margin-left: auto; font-size: 12px; font-weight: 800; color: var(--warn); background: transparent; border: 1px solid rgba(245,177,61,.5);
+  border-radius: 99px; padding: 5px 12px; cursor: pointer; text-transform: none; letter-spacing: 0; }
+.points-head .refresh:disabled { opacity: .5; }
+.vote .thanks { animation: fadeaway 1.8s ease forwards; pointer-events: none; }
+@keyframes fadeaway { 0%,60% { opacity: 1; } 100% { opacity: 0; } }

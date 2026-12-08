@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { SignInButton, SignUpButton, UserButton, useAuth } from "@clerk/nextjs";
 import Link from "next/link";
 import { CopyCard, FactResult, Rich, type Fact } from "@/components/Cards";
+import { FeedbackProvider, Vote } from "@/components/Feedback";
 import { DeepgramListener, type Segment } from "@/lib/deepgram";
 import { DEFAULT_PREFS, LANGUAGES, LENGTHS, STYLES, STYLE_HELP, TONES, TONE_HELP, type Prefs, cleanPrefs } from "@/lib/prefs";
 import { type Debate, newDebateId, saveDebate } from "@/lib/history";
@@ -21,6 +22,7 @@ type Me = { plan: string; used: Limits; limits: Limits; paused: boolean; billing
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Recognizer = any;
 
+const SPEEDS = ["Normal", "Fast"] as const;
 const WINDOW_MS = 60_000; // send the last 60 seconds of speech
 
 const SUGGESTED = [
@@ -341,7 +343,7 @@ export default function Home() {
         lastSentRef.current = newest;
         getComebacks(recentText());
       }
-    }, Math.max(8, Number(every) || 15) * 1000);
+    }, Math.max(5, Number(every) || 15) * 1000);
     return () => clearInterval(id);
   }, [listening, every, getComebacks, recentText]);
 
@@ -712,6 +714,9 @@ export default function Home() {
     window.location.replace("/demo");
   }, []);
 
+  // Context sent with 👍 / 👎 so feedback can be grouped by topic and style.
+  const fbCtx = { topic, tone: prefs.tone, style: prefs.style };
+
   // ================= SCREENS =================
 
   const planName = me ? me.plans.find((p) => p.id === me.plan)?.name ?? me.plan : "";
@@ -880,6 +885,7 @@ export default function Home() {
               <div>
                 <label>New comebacks every</label>
                 <select value={every} onChange={(e) => setEvery(e.target.value)}>
+                  <option value="5">5 seconds (Fast)</option>
                   <option value="10">10 seconds</option>
                   <option value="15">15 seconds</option>
                   <option value="20">20 seconds</option>
@@ -974,6 +980,14 @@ export default function Home() {
           <Group label="Tone" options={TONES} value={prefs.tone} help={TONE_HELP} best="Sharp" onPick={(tone) => setPref({ tone })} />
           <Group label="Comeback length" options={LENGTHS} value={prefs.length} best="Short" onPick={(length) => setPref({ length })} />
           <Group label="Style" options={STYLES} value={prefs.style} help={STYLE_HELP} best="Mix" onPick={(style) => setPref({ style })} />
+          <Group
+            label="Refresh speed"
+            options={SPEEDS}
+            value={every === "5" ? "Fast" : "Normal"}
+            help={{ Normal: "new comebacks and points about every 15 seconds", Fast: "about every 5 seconds while they talk" }}
+            best="Normal"
+            onPick={(v) => setEvery(v === "Fast" ? "5" : "15")}
+          />
           <div>
             <label>Language</label>
             <select value={prefs.language} onChange={(e) => setPref({ language: e.target.value })}>
@@ -992,6 +1006,7 @@ export default function Home() {
 
   if (screen === "fact") {
     return (
+      <FeedbackProvider value={fbCtx}>
       <div className="wrap" style={{ maxWidth: 640 }}>
         <header>
           <button className="link" onClick={() => setScreen("setup")}>← Back</button>
@@ -1010,11 +1025,13 @@ export default function Home() {
           {usageLine}
         </div>
       </div>
+      </FeedbackProvider>
     );
   }
 
   // ----- LIVE -----
   return (
+    <FeedbackProvider value={fbCtx}>
     <div className="wrap live-wrap">
       <div className="livebar">
         <button className="topic link" style={{ textAlign: "left", color: "inherit" }} onClick={() => setEditing((e) => !e)}>
@@ -1132,9 +1149,19 @@ export default function Home() {
 
           {points.length > 0 && (
             <div className="points">
-              <div className="points-head"><span className="dot live" /> Your talking points</div>
+              <div className="points-head">
+                <span className="dot live" /> Your talking points
+                <button className="refresh" disabled={liveBusy} onClick={() => { lastSentRef.current = Date.now(); getComebacks(recentText(), true); }}>
+                  {liveBusy ? "…" : "↻ New"}
+                </button>
+              </div>
               <ol>
-                {points.map((pt, i) => <li key={i}><Rich text={pt} /></li>)}
+                {points.map((pt, i) => (
+                  <li key={pt}>
+                    <span className="pt-text"><Rich text={pt} /></span>
+                    <Vote kind="point" text={pt.replace(/\*\*/g, "")} compact />
+                  </li>
+                ))}
               </ol>
             </div>
           )}
@@ -1233,5 +1260,6 @@ export default function Home() {
         </div>
       </div>
     </div>
+    </FeedbackProvider>
   );
 }
