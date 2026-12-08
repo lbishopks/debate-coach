@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import type Anthropic from "@anthropic-ai/sdk";
-import { cleanPrefs } from "@/lib/prefs";
+import { cleanPrefs, comebackStyleText } from "@/lib/prefs";
 import { LIVE_MODEL, clip, costOf, errorResponse, getClient, isDemo } from "@/lib/server";
 import { allow } from "@/lib/guard";
 import { addCost, rateLimit } from "@/lib/store";
@@ -23,6 +23,20 @@ Rules:
 - Be accurate and neutral on politics and religion. If it is a matter of opinion or the facts are unclear, say so in the answer.
 - Plain words. No preamble, no sign-off.`;
 
+// The user typed their own argument: give it back stronger, with backing and its weak spot.
+const ARGUMENT = `You help a debater in the middle of a live debate. They typed their OWN argument. Make it stronger and check it.
+Reply in EXACTLY this format, nothing else:
+ANSWER: <their argument rewritten to be sharper and more persuasive, ready to say out loud, under 45 words, 1-3 key words in **bold**. Keep their meaning and side.>
+- <a fact or example that backs it, under 15 words, with the number in **bold** (search for current numbers)>
+- <optional second backing point>
+- Watch out: <the main weak spot or the counter they will hear, or any factual error in what they typed, under 18 words>
+DATE: <how current the key fact is; empty if none>
+Rules:
+- Search the web to check any numbers or facts they used and to find backing that changes over time. Correct wrong facts in the Watch out line.
+- Use what was just heard to make it answer the opponent directly when that fits.
+- Attack arguments, not people. No slurs or insults about religion, race or identity.
+- Plain words. No preamble.`;
+
 function parse(text: string) {
   const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
   const answer = (lines.find((l) => l.startsWith("ANSWER:")) ?? lines[0] ?? "").replace(/^ANSWER:\s*/, "");
@@ -36,7 +50,8 @@ function parse(text: string) {
 
 export async function POST(req: Request) {
   const body = await req.json().catch(() => ({}));
-  const question = clip(body.question, 400);
+  const question = clip(body.question, 600);
+  const kind = body.kind === "argument" ? "argument" : "question";
   if (!question) return NextResponse.json({ error: "Type a question first." }, { status: 400 });
   const topic = clip(body.topic, 300);
   const side = clip(body.side, 300);
@@ -52,7 +67,7 @@ export async function POST(req: Request) {
     return NextResponse.json({
       demo: true,
       question,
-      answer: "Demo mode: **no real answer** without an API key.",
+      answer: kind === "argument" ? `Demo: your point, **sharper**: ${question}` : "Demo mode: **no real answer** without an API key.",
       points: ["Add an API key to get **real answers** with sources"],
       date: "",
       sources: [],
@@ -67,7 +82,7 @@ export async function POST(req: Request) {
         content:
           `Debate topic: ${topic || "(not given)"}\nMy side: ${side || "(not given)"}\n` +
           (heard ? `Just heard in the debate: """${heard}"""\n` : "") +
-          `Answer in ${prefs.language}.\n\nQuestion: ${question}`,
+          `Answer in ${prefs.language}.\n\n${kind === "argument" ? "My argument" : "Question"}: ${question}`,
       },
     ];
     let res: Anthropic.Beta.Messages.BetaMessage | null = null;
@@ -77,7 +92,7 @@ export async function POST(req: Request) {
         model: LIVE_MODEL,
         max_tokens: 3000,
         output_config: { effort: "low" },
-        system: `${SYSTEM}\nToday is ${new Date().toDateString()}.`,
+        system: `${kind === "argument" ? `${ARGUMENT}\nThe debater's style: ${comebackStyleText(prefs)}` : SYSTEM}\nToday is ${new Date().toDateString()}.`,
         tools: [{ type: "web_search_20260318", name: "web_search", max_uses: 2 }],
         messages,
       });
