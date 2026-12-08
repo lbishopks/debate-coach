@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
-import { SMART_MODEL, checkAccess, clip, errorResponse, getClient, isDemo } from "@/lib/server";
+import { SMART_MODEL, clip, costOf, errorResponse, getClient, isDemo } from "@/lib/server";
+import { allow } from "@/lib/guard";
+import { addCost, refund } from "@/lib/store";
 
 export const maxDuration = 60;
 
@@ -16,13 +18,13 @@ Write a short, scannable prep sheet in Markdown with these sections:
 Keep every line short enough to read at a glance on a phone. Bold (**like this**) the 1-3 key words in each line. Be honest: do not invent statistics; when unsure, say "check this". Attack arguments, not people or groups.`;
 
 export async function POST(req: Request) {
-  const denied = checkAccess(req);
-  if (denied) return denied;
   const body = await req.json().catch(() => ({}));
   const topic = clip(body.topic, 500);
   const side = clip(body.side, 500);
   const notes = clip(body.notes, 4000);
   if (!topic) return NextResponse.json({ error: "Add a topic first." }, { status: 400 });
+  const who = await allow("prep");
+  if (who instanceof NextResponse) return who;
 
   if (isDemo()) {
     return NextResponse.json({
@@ -46,12 +48,15 @@ export async function POST(req: Request) {
         },
       ],
     });
+    await addCost(who.uid, costOf(res.model, res.usage)).catch(console.error);
     if (res.stop_reason === "refusal") {
+      await refund(who.uid, "prep").catch(console.error);
       return NextResponse.json({ error: "The AI couldn't prepare that topic." }, { status: 422 });
     }
     const sheet = res.content.map((b) => (b.type === "text" ? b.text : "")).join("");
     return NextResponse.json({ sheet });
   } catch (err) {
+    await refund(who.uid, "prep").catch(console.error);
     return errorResponse(err);
   }
 }

@@ -2,7 +2,9 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { cleanPrefs, comebackStyleText } from "@/lib/prefs";
-import { LIVE_MODEL, checkAccess, clip, errorResponse, getClient, isDemo } from "@/lib/server";
+import { LIVE_MODEL, clip, costOf, errorResponse, getClient, isDemo } from "@/lib/server";
+import { allow } from "@/lib/guard";
+import { addCost } from "@/lib/store";
 
 const Comebacks = z.object({
   comebacks: z.array(
@@ -38,8 +40,8 @@ Rules:
 - topic_now: a short name for the subject being argued right now. If it's still the given topic, repeat the given topic exactly.`;
 
 export async function POST(req: Request) {
-  const denied = checkAccess(req);
-  if (denied) return denied;
+  const who = await allow("live");
+  if (who instanceof NextResponse) return who;
   const body = await req.json().catch(() => ({}));
   let transcript = clip(body.transcript, 3000);
   const topic = clip(body.topic, 300);
@@ -74,6 +76,7 @@ export async function POST(req: Request) {
         },
       ],
     });
+    await addCost(who.uid, costOf(res.model, res.usage)).catch(console.error);
     if (res.stop_reason === "refusal" || !res.parsed_output) {
       return NextResponse.json({ error: "The AI couldn't answer that one. Try again." }, { status: 422 });
     }
