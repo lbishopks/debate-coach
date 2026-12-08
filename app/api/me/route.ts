@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { billingReady } from "@/lib/billing";
+import { billingReady, planEndsAt } from "@/lib/billing";
 import { setupError, whoIs } from "@/lib/guard";
 import { PLANS } from "@/lib/plans";
 import { getUsage } from "@/lib/store";
@@ -17,6 +17,7 @@ export async function GET() {
       limits,
       paused: used.cost >= costCeiling,
       billing: billingReady(),
+      endsAt: who.plan.id === "free" ? null : await planEndsAt(who.uid).catch(() => null),
       plans: Object.values(PLANS).map((p) => ({ id: p.id, name: p.name, priceCents: p.priceCents, limits: p.limits, blurb: p.blurb })),
     });
   } catch (err) {
