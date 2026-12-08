@@ -11,7 +11,10 @@ import { BELIEFS_MAX, DEFAULT_PREFS, LANGUAGES, LENGTHS, STYLES, STYLE_HELP, TON
 import { type Debate, newDebateId, saveDebate } from "@/lib/history";
 
 type Comeback = { kind: string; text: string };
-type Batch = { id: number; items: Comeback[]; claim?: string };
+type Fallacy = { name: string; counter: string };
+type Contradiction = { then: string; now: string; callout: string };
+type Coach = { kill_shot?: string; fallacy?: Fallacy | null; contradiction?: Contradiction | null; gotchas?: string[]; winning?: number; push?: string };
+type Batch = { id: number; items: Comeback[]; claim?: string } & Coach;
 type Line = { t: number; text: string; speaker?: number };
 
 type Screen = "setup" | "live" | "prep" | "fact" | "style" | "plans";
@@ -175,6 +178,7 @@ export default function Home() {
   const [lines, setLines] = useState<Line[]>([]);
   const [interim, setInterim] = useState("");
   const [batches, setBatches] = useState<Batch[]>([]);
+  const claimsRef = useRef<string[]>([]); // the opponent's claims so far this debate (for the contradiction catcher)
   const [liveBusy, setLiveBusy] = useState(false);
   const [liveErr, setLiveErr] = useState("");
   const [points, setPoints] = useState<string[]>([]);
@@ -357,7 +361,8 @@ export default function Home() {
       if (transcript.trim()) setLiveBusy(true);
       setLiveErr("");
       try {
-        const data = await api<{ comebacks: Comeback[]; claim?: string; points?: string[]; topic_now?: string }>("/api/comebacks", { transcript, topic, side, prefs, warmup, newSubject });
+        const earlier = claimsRef.current.slice(-15);
+        const data = await api<{ comebacks: Comeback[]; claim?: string; points?: string[]; topic_now?: string } & Coach>("/api/comebacks", { transcript, topic, side, prefs, warmup, newSubject, earlier });
         if (gen !== subjectGenRef.current) return; // the subject changed while this was running
         if (data.points?.length) {
           setPoints(data.points);
@@ -365,7 +370,18 @@ export default function Home() {
         }
         setDemo(Boolean(data.demo));
         if (transcript.trim()) {
-          const batch: Batch = { id: Date.now(), items: data.comebacks, claim: data.claim };
+          const batch: Batch = {
+            id: Date.now(),
+            items: data.comebacks,
+            claim: data.claim,
+            kill_shot: data.kill_shot,
+            fallacy: data.fallacy,
+            contradiction: data.contradiction,
+            gotchas: data.gotchas,
+            winning: data.winning,
+            push: data.push,
+          };
+          if (data.claim?.trim() && claimsRef.current.at(-1) !== data.claim.trim()) claimsRef.current = [...claimsRef.current, data.claim.trim()].slice(-30);
           if (askedIn) ownerRef.current.set(batch, askedIn);
           setBatches((b) => [batch, ...b].slice(0, 8));
           if (newSubject && data.topic_now) {
@@ -902,6 +918,7 @@ export default function Home() {
 
   const startHistory = () => {
     if (debateRef.current) return;
+    claimsRef.current = [];
     const now = Date.now();
     debateRef.current = { id: newDebateId(), kind: "live", startedAt: now, endedAt: now, topic, side, me: mine, lines: [], comebacks: [], facts: [], pins: pins.map((p) => p.text) };
   };
@@ -932,7 +949,12 @@ export default function Home() {
     for (const b of [...batches].reverse()) {
       if (loggedRef.current.has(b) || ownerRef.current.get(b) !== d.id) continue;
       loggedRef.current.add(b);
-      d.comebacks.push({ t: b.id, items: b.items, claim: b.claim });
+      const extra: Comeback[] = [];
+      if (b.kill_shot) extra.push({ kind: "Kill shot", text: b.kill_shot });
+      if (b.fallacy) extra.push({ kind: `Fallacy: ${b.fallacy.name}`, text: b.fallacy.counter });
+      if (b.contradiction) extra.push({ kind: "Contradiction", text: b.contradiction.callout });
+      for (const g of b.gotchas ?? []) extra.push({ kind: "Gotcha", text: g });
+      d.comebacks.push({ t: b.id, items: [...extra.slice(0, 1), ...b.items, ...extra.slice(1)], claim: b.claim });
       added = true;
     }
     if (added) saveHistory();
@@ -1446,6 +1468,7 @@ export default function Home() {
           <ul>
             <li><b>Stop listening</b> (top right) turns the mic off. Tap again to turn it on.</li>
             <li><b>Tap a comeback</b> to copy it.</li>
+            <li><b>🎯 Kill shot</b> is the one line to say now. ⚠️ flags a fallacy, 🔁 catches them contradicting themselves, 🪤 gives questions that corner them.</li>
             <li><b>Type at the bottom:</b> ❓ Ask for a quick answer, or 💪 Stronger to sharpen your own argument.</li>
             <li><b>⚡ Auto comebacks</b> (top) makes it suggest comebacks on its own.</li>
             <li><b>Subject changed?</b> Tap <b>🔄 New subject</b> at the bottom. It finds the new subject from what was just said.</li>
@@ -1501,6 +1524,7 @@ export default function Home() {
                 <div className="empty">
                   {listening ? "Listening for context." : "Mic is off."} Type a question or your argument at the bottom.
                   <br />❓ <b>Ask</b> gets a quick answer. 💪 <b>Stronger</b> sharpens your argument and checks it.
+                  <br />⚡ <b>Comebacks now</b> gives you a 🎯 kill shot and flags fallacies and contradictions.
                 </div>
               )}
               {askLog[0] && <div className="ask-main">{askCard(askLog[0])}</div>}
@@ -1538,6 +1562,17 @@ export default function Home() {
           )}
           {latest ? (
             <div className="quick">
+              {typeof latest.winning === "number" && (
+                <div className="meter">
+                  <div className="meter-top">
+                    <b className={latest.winning >= 55 ? "up" : latest.winning <= 45 ? "down" : ""}>
+                      {latest.winning >= 55 ? "You're ahead" : latest.winning <= 45 ? "You're behind" : "Even"} · {latest.winning}%
+                    </b>
+                    {latest.push && <span className="push">Push: <Rich text={latest.push} /></span>}
+                  </div>
+                  <div className="meter-bar"><span style={{ width: `${latest.winning}%` }} /></div>
+                </div>
+              )}
               {latest.claim && (
                 <div className="they-said">
                   <span>They said</span>
@@ -1545,7 +1580,27 @@ export default function Home() {
                   <em>{Math.max(0, Math.round((Date.now() - latest.id) / 1000))}s ago</em>
                 </div>
               )}
-              {latest.items.map((c, i) => <CopyCard key={`${latest.id}-${i}`} kind={c.kind} text={c.text} best={i === 0} alt={i > 0} />)}
+              {latest.contradiction && (
+                <div className="alert contra">
+                  <div className="alert-head">🔁 They contradicted themselves</div>
+                  <p className="quote">Before: “{latest.contradiction.then}”<br />Now: “{latest.contradiction.now}”</p>
+                  <CopyCard kind="Call it out" text={latest.contradiction.callout} small label="Contradiction" />
+                </div>
+              )}
+              {latest.fallacy && (
+                <div className="alert fallacy">
+                  <div className="alert-head">⚠️ Fallacy: {latest.fallacy.name}</div>
+                  <CopyCard kind="Call it out" text={latest.fallacy.counter} small label={`Fallacy: ${latest.fallacy.name}`} />
+                </div>
+              )}
+              {latest.kill_shot && <CopyCard key={`${latest.id}-k`} kind="Say this now" text={latest.kill_shot} best badge="🎯 KILL SHOT" label="Kill shot" />}
+              {latest.items.map((c, i) => <CopyCard key={`${latest.id}-${i}`} kind={c.kind} text={c.text} best={!latest.kill_shot && i === 0} alt={!!latest.kill_shot || i > 0} />)}
+              {!!latest.gotchas?.length && (
+                <div className="gotchas">
+                  <div className="gotcha-head">🪤 Corner them</div>
+                  {latest.gotchas.map((g, i) => <CopyCard key={`${latest.id}-g${i}`} text={g} small label="Gotcha" />)}
+                </div>
+              )}
             </div>
           ) : !auto ? null : (
             <div className="empty">

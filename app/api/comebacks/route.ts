@@ -20,6 +20,19 @@ const Comebacks = z.object({
   topic_now: z
     .string()
     .describe("The subject being argued in the latest part of the transcript, 2-6 words, e.g. 'Gun control' or 'Does God exist?'"),
+  kill_shot: z.string().describe("The single strongest line to say right now, under 15 words, spoken style, key word in **bold**"),
+  fallacy: z.object({
+    name: z.string().describe("Name of the logical fallacy in the opponent's latest claim, 1-3 words (e.g. Strawman). Empty if there is no clear fallacy."),
+    counter: z.string().describe("One sentence that calls it out, under 20 words. Empty if no fallacy."),
+  }),
+  contradiction: z.object({
+    then: z.string().describe("What the opponent said earlier, close to their own words. Empty if no contradiction."),
+    now: z.string().describe("What they just said that contradicts it, close to their own words. Empty if none."),
+    callout: z.string().describe("One sentence pointing out the contradiction, under 25 words. Empty if none."),
+  }),
+  gotchas: z.array(z.string()).describe("2 short questions that corner the opponent, each under 15 words"),
+  winning: z.number().describe("0-100: how much the debater is winning right now (50 = even)"),
+  push: z.string().describe("The one point the debater should push next, under 10 words"),
 });
 
 const SYSTEM = `You are a sharp debate coach whispering to a debater during a live debate (a livestream, call or in person).
@@ -37,6 +50,12 @@ Rules:
 - In each comeback, wrap the 1-3 most important words in **double asterisks** so they can be read at a glance.
 - points: 3 short talking points the debater can bring up next on the subject being argued right now, strongest first. Each under 9 words, with the key word in **bold**. Fresh angles, not repeats of the comebacks.
 - claim: the opponent's latest claim, under 12 words, plain words.
+- kill_shot: the one line that wins this exchange, under 15 words. It can sharpen your best comeback but should hit harder and shorter.
+- fallacy: only if the opponent's LATEST claim clearly commits a named logical fallacy (strawman, whataboutism, ad hominem, moving the goalposts, false dilemma, slippery slope, appeal to authority, hasty generalization, red herring, etc.). Be strict: if it's just a weak argument, leave both fields empty.
+- contradiction: only if something an opponent says now clearly conflicts with something they said earlier (in the transcript or in "Opponent's earlier claims"). Quote both sides closely. Be strict: different emphasis is not a contradiction. Otherwise leave all fields empty.
+- gotchas: 2 short questions that force the opponent to commit, concede, or admit they lack evidence. No yes/no traps that are easy to dodge.
+- winning: an honest read of who is ahead from the transcript (0 = losing badly, 50 = even, 100 = winning clearly). Use 50 if there is too little to judge.
+- push: the opponent's weakest spot or the debater's strongest unanswered point to press next.
 - topic_now: a short name for the subject being argued right now. Judge by the LAST few lines, not the whole transcript: if the last lines argue a different subject than the given topic, name the new subject, even if earlier lines were on the given topic. Only repeat the given topic exactly when the last lines are still on it.`;
 
 const NEW_SUBJECT = `The debater just tapped "New subject": the subject being argued has CHANGED. The given topic is the OLD subject; do not use it.
@@ -52,6 +71,8 @@ export async function POST(req: Request) {
   const side = clip(body.side, 300);
   const prefs = cleanPrefs(body.prefs);
   const newSubject = body.newSubject === true;
+  // The opponent's earlier claims in this debate (from past answers), so contradictions can be caught.
+  const earlier = (Array.isArray(body.earlier) ? body.earlier : []).slice(-15).map((c: unknown) => clip(c, 200)).filter(Boolean);
   // "warmup": the debate just started or the topic changed; give talking points before anyone speaks.
   if (!transcript && body.warmup) transcript = "(The debate is just starting on this topic. No one has made a claim yet.)";
   if (!transcript) return NextResponse.json({ error: "Nothing heard yet." }, { status: 400 });
@@ -65,6 +86,12 @@ export async function POST(req: Request) {
         { kind: "Reframe", text: "Even if that were true, it doesn't prove your main point. It just changes the subject." },
       ],
       points: ["Ask for their **source** first", "One story is not **data**", "Bring it back to **your main point**"],
+      kill_shot: "One story isn't **evidence**. Show me the numbers.",
+      fallacy: { name: "Hasty generalization", counter: "You're turning **one example** into a rule. That's not how evidence works." },
+      contradiction: { then: "", now: "", callout: "" },
+      gotchas: ["What **source** would change your mind?", "Can you name **one study** that shows that?"],
+      winning: 58,
+      push: "Make them name a **source**",
     });
   }
 
@@ -77,7 +104,7 @@ export async function POST(req: Request) {
       messages: [
         {
           role: "user",
-          content: `${newSubject ? "Old topic (no longer current)" : "Debate topic"}: ${topic || "(not given)"}\nMy side: ${side || "(not given)"}\n\nLatest transcript:\n"""${transcript}"""`,
+          content: `${newSubject ? "Old topic (no longer current)" : "Debate topic"}: ${topic || "(not given)"}\nMy side: ${side || "(not given)"}${earlier.length ? `\n\nOpponent's earlier claims in this debate (oldest first):\n${earlier.map((c: string) => `- ${c}`).join("\n")}` : ""}\n\nLatest transcript:\n"""${transcript}"""`,
         },
       ],
     });
@@ -85,11 +112,18 @@ export async function POST(req: Request) {
     if (res.stop_reason === "refusal" || !res.parsed_output) {
       return NextResponse.json({ error: "The AI couldn't answer that one. Try again." }, { status: 422 });
     }
+    const o = res.parsed_output;
     return NextResponse.json({
       comebacks: res.parsed_output.comebacks.slice(0, 3),
       claim: res.parsed_output.claim,
       points: res.parsed_output.points.slice(0, 3),
       topic_now: res.parsed_output.topic_now,
+      kill_shot: o.kill_shot,
+      fallacy: o.fallacy.name.trim() && o.fallacy.counter.trim() ? o.fallacy : null,
+      contradiction: o.contradiction.callout.trim() && o.contradiction.then.trim() ? o.contradiction : null,
+      gotchas: o.gotchas.filter((g) => g.trim()).slice(0, 3),
+      winning: Math.max(0, Math.min(100, Math.round(Number(o.winning) || 50))),
+      push: o.push,
     });
   } catch (err) {
     return errorResponse(err);

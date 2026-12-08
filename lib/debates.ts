@@ -48,7 +48,7 @@ export function cleanDebate(raw: unknown): Debate | null {
       return {
         t: num(b.t),
         claim: clip(b.claim, 400) || undefined,
-        items: arr(b.items).slice(0, 6).map((y) => {
+        items: arr(b.items).slice(0, 10).map((y) => {
           const c = obj(y);
           return { kind: clip(c.kind, 30), text: clip(c.text, 1200) };
         }),
