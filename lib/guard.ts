@@ -3,7 +3,16 @@ import { auth } from "@clerk/nextjs/server";
 import { NextResponse } from "next/server";
 import { getPlan } from "@/lib/billing";
 import { COMEBACKS_PER_MINUTE, PLANS, type Meter, type Plan } from "@/lib/plans";
-import { addCost, chargeLive, consume, getUsage, rateLimit } from "@/lib/store";
+import { headers } from "next/headers";
+import { addCost, chargeLive, consume, freeUseByIp, getUsage, rateLimit, spentToday } from "@/lib/store";
+
+/**
+ * App-wide safety net: once all users together cost this much in a day (UTC), paid AI features
+ * pause until midnight UTC. Set DAILY_SPEND_LIMIT in Vercel (dollars) to change it; default $25.
+ */
+const DAILY_LIMIT = Number(process.env.DAILY_SPEND_LIMIT) || 25;
+/** Free-plan uses allowed per network address per month, across all accounts. */
+const FREE_PER_IP = 2;
 
 const DEEPGRAM_PER_MIN = 0.0048; // dollars, Deepgram nova-3 streaming
 
@@ -46,9 +55,20 @@ export async function allow(m: Meter): Promise<Who | NextResponse> {
     if (limit <= 0) {
       return deny(`${WHAT[m][0].toUpperCase() + WHAT[m].slice(1)} is on the paid plans. Upgrade to use it.`, 402, { upgrade: true });
     }
+    if ((await spentToday()) >= DAILY_LIMIT) {
+      console.error(`Daily spend limit of $${DAILY_LIMIT} reached; AI features paused.`);
+      return deny("Debate Coach is very busy right now. Please try again later.", 503);
+    }
     const usage = await getUsage(uid);
     if (usage.cost >= plan.costCeiling) {
       return deny("You've reached this month's fair-use limit. It resets on the 1st.", 402, { upgrade: plan.id !== "premium" });
+    }
+    if (plan.id === "free") {
+      const h = await headers();
+      const ip = h.get("x-forwarded-for")?.split(",")[0].trim() || h.get("x-real-ip") || "unknown";
+      if (!(await freeUseByIp(ip, m, FREE_PER_IP * limit))) {
+        return deny("The free plan's limit for this network is used up this month. Upgrade to keep going.", 402, { upgrade: true });
+      }
     }
     if (m === "live") {
       if (!(await rateLimit(`live:${uid}`, COMEBACKS_PER_MINUTE, 60))) {

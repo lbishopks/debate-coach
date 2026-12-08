@@ -23,6 +23,8 @@ AI help for TikTok debaters. Works in a web browser on a computer, tablet or pho
 - Fact checks and prep sheets use one from the monthly allowance each. Live time is counted one minute at a time while listening.
 - Every AI call's real cost is added up per user. When a user reaches `costCeiling` for their plan (75% of the price), they're paused until the 1st, so no account can cost more than it pays.
 - Payments use Stripe Checkout. The app creates the Stripe products and prices itself, and the billing page (change plan, card, cancel). No webhook is needed: the app asks Stripe for each user's plan and remembers it for an hour.
+- App-wide safety net: when all users together cost `DAILY_SPEND_LIMIT` dollars in a day (UTC, default $25), AI features pause until midnight UTC. Set it in Vercel to change it.
+- Free plan use is also limited per network address (2 free accounts' worth a month), so making many free accounts doesn't help.
 - Total AI spend this month across all users is kept in Redis under `cost:all:YYYY-MM` (in millionths of a dollar).
 
 ## Running it on a computer (for developers)

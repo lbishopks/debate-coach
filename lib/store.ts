@@ -82,6 +82,29 @@ export async function refund(uid: string, m: Meter, n = 1) {
   await redis().decrby(useKey(uid, m), n);
 }
 
+const dayKey = () => `cost:all:day:${new Date().toISOString().slice(0, 10)}`;
+
+/** What all users together have cost today (UTC), in dollars. */
+export async function spentToday() {
+  return Number((await redis().get<number>(dayKey())) ?? 0) / 1e6;
+}
+
+/**
+ * Counts free-plan use per network address, so making many free accounts
+ * from one place doesn't give more free use. Returns false when over.
+ */
+export async function freeUseByIp(ip: string, m: Meter, max: number) {
+  const key = `ipuse:${ip}:${month()}:${m}`;
+  const r = redis();
+  const v = await r.incr(key);
+  if (v === 1) await r.expire(key, KEEP);
+  if (v > max) {
+    await r.decr(key);
+    return false;
+  }
+  return true;
+}
+
 /** Records what a request really cost us, per user and for the whole app. */
 export async function addCost(uid: string, dollars: number) {
   const micros = Math.max(0, Math.round(dollars * 1e6));
@@ -91,6 +114,8 @@ export async function addCost(uid: string, dollars: number) {
   p.incrby(costKey(uid), micros);
   p.expire(costKey(uid), KEEP);
   p.incrby(`cost:all:${month()}`, micros);
+  p.incrby(dayKey(), micros);
+  p.expire(dayKey(), 60 * 60 * 24 * 3);
   await p.exec();
 }
 
