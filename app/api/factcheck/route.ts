@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import type Anthropic from "@anthropic-ai/sdk";
-import { SMART_MODEL, checkAccess, clip, errorResponse, getClient, isDemo } from "@/lib/server";
+import { SMART_MODEL, clip, costOf, errorResponse, getClient, isDemo } from "@/lib/server";
+import { allow } from "@/lib/guard";
+import { addCost, refund } from "@/lib/store";
 
 export const maxDuration = 60;
 
@@ -23,11 +25,11 @@ function parse(text: string) {
 }
 
 export async function POST(req: Request) {
-  const denied = checkAccess(req);
-  if (denied) return denied;
   const body = await req.json().catch(() => ({}));
   const claim = clip(body.claim, 1500);
   if (!claim) return NextResponse.json({ error: "Type or capture a claim first." }, { status: 400 });
+  const who = await allow("fact");
+  if (who instanceof NextResponse) return who;
 
   if (isDemo()) {
     return NextResponse.json({
@@ -45,6 +47,7 @@ export async function POST(req: Request) {
       { role: "user", content: `Fact check this:\n"""${claim}"""` },
     ];
     let res: Anthropic.Beta.Messages.BetaMessage | null = null;
+    let spent = 0;
     for (let i = 0; i < 3; i++) {
       res = await client.beta.messages.create({
         model: SMART_MODEL,
@@ -56,10 +59,13 @@ export async function POST(req: Request) {
         tools: [{ type: "web_search_20260318", name: "web_search", max_uses: 3 }],
         messages,
       });
+      spent += costOf(res.model, res.usage);
       if (res.stop_reason !== "pause_turn") break;
       messages.push({ role: "assistant", content: res.content });
     }
+    await addCost(who.uid, spent).catch(console.error);
     if (!res || res.stop_reason === "refusal") {
+      await refund(who.uid, "fact").catch(console.error);
       return NextResponse.json({ error: "The AI couldn't check that one." }, { status: 422 });
     }
 
@@ -90,6 +96,7 @@ export async function POST(req: Request) {
     }
     return NextResponse.json({ ...parse(text), sources: sources.slice(0, 4) });
   } catch (err) {
+    await refund(who.uid, "fact").catch(console.error);
     return errorResponse(err);
   }
 }

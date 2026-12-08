@@ -1,11 +1,16 @@
 import { NextResponse } from "next/server";
-import { checkAccess } from "@/lib/server";
+import { allow } from "@/lib/guard";
+import { rateLimit } from "@/lib/store";
 
 // Hands the browser a short-lived Deepgram token (the real key never leaves the server).
 // If DEEPGRAM_API_KEY isn't set, the app falls back to the browser's built-in listening.
-export async function POST(req: Request) {
-  const denied = checkAccess(req);
-  if (denied) return denied;
+export async function POST() {
+  const who = await allow("live");
+  if (who instanceof NextResponse) return who;
+  // A token is only needed to (re)connect, so a handful per hour is plenty.
+  if (!(await rateLimit(`stt:${who.uid}`, 40, 3600))) {
+    return NextResponse.json({ available: false, error: "Too many reconnects. Wait a minute." }, { status: 429 });
+  }
   const key = process.env.DEEPGRAM_API_KEY;
   if (!key) return NextResponse.json({ available: false });
   try {

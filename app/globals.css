@@ -94,3 +94,18 @@ details.more summary { cursor: pointer; color: var(--muted); font-size: 14px; pa
 .dock .inner { max-width: 1100px; margin: 0 auto; display: flex; gap: 10px; }
 .dock .btn { flex: 1; padding: 14px; font-size: 16px; }
 .live-wrap { padding-bottom: 110px; }
+
+/* Accounts and plans */
+.acct { display: flex; align-items: center; gap: 10px; margin-left: auto; }
+.badge.plan { cursor: pointer; color: var(--accent2); font-weight: 700; }
+.usage { margin: -4px 0 12px; }
+.usage .link { padding: 0; color: var(--accent2); font-size: inherit; }
+.error-inline { color: var(--accent); }
+.plans { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 12px; }
+.plancard { display: flex; flex-direction: column; gap: 6px; margin-bottom: 0; }
+.plancard.current { border-color: var(--accent2); }
+.plancard h2 { margin: 0; }
+.plancard .price { font-size: 28px; font-weight: 800; }
+.plancard .price span { font-size: 14px; font-weight: 400; color: var(--muted); }
+.plancard ul { margin: 4px 0 8px; padding-left: 18px; line-height: 1.6; }
+.plancard .btn { margin-top: auto; }

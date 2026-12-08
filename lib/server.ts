@@ -12,12 +12,30 @@ export function getClient() {
   return client;
 }
 
-/** Returns an error response if the access code is wrong, otherwise null. */
-export function checkAccess(req: Request): NextResponse | null {
-  const code = process.env.APP_ACCESS_CODE;
-  if (!code) return null;
-  if (req.headers.get("x-access-code") === code) return null;
-  return NextResponse.json({ error: "Wrong or missing access code." }, { status: 401 });
+// Dollars per million tokens (Anthropic price list, checked Dec 2026).
+const PRICES: Record<string, { in: number; out: number }> = {
+  [LIVE_MODEL]: { in: 0.1, out: 0.5 },
+  [SMART_MODEL]: { in: 2, out: 10 },
+  "claude-sonnet-5": { in: 2, out: 10 }, // possible fallback model
+  "claude-opus-5-5": { in: 4, out: 20 },
+};
+const WEB_SEARCH = 0.01; // dollars per search
+
+type Usage = {
+  input_tokens: number;
+  output_tokens: number;
+  cache_creation_input_tokens?: number | null;
+  cache_read_input_tokens?: number | null;
+  server_tool_use?: { web_search_requests?: number | null } | null;
+};
+
+/** What one API response cost us, in dollars. Unknown models are priced like the smart model. */
+export function costOf(model: string, u: Usage | null | undefined): number {
+  if (!u) return 0;
+  const p = PRICES[model] ?? PRICES[SMART_MODEL];
+  const input =
+    u.input_tokens + 1.25 * (u.cache_creation_input_tokens ?? 0) + 0.1 * (u.cache_read_input_tokens ?? 0);
+  return (input * p.in + u.output_tokens * p.out) / 1e6 + (u.server_tool_use?.web_search_requests ?? 0) * WEB_SEARCH;
 }
 
 export function errorResponse(err: unknown) {

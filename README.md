@@ -1,4 +1,4 @@
-# Debate Coach (version 0.1)
+# Debate Coach
 
 AI help for TikTok debaters. Works in a web browser on a computer, tablet or phone.
 
@@ -15,7 +15,15 @@ AI help for TikTok debaters. Works in a web browser on a computer, tablet or pho
 ## Settings (on the hosting site, never in the code)
 - `ANTHROPIC_API_KEY`: your key from console.anthropic.com. Without it the app runs in **demo mode** with sample answers.
 - `DEEPGRAM_API_KEY` (optional): from console.deepgram.com. Turns on speaker-aware listening. It stays on the server; the browser only gets a 60-second token.
-- `APP_ACCESS_CODE` (optional): a password testers type in the app, so strangers can't spend your credit.
+- Accounts, usage limits and payments: added from the Vercel Marketplace (Clerk, Upstash Redis, Stripe). They fill in their own settings.
+
+## Accounts, plans and limits
+- People sign up with Clerk. Everything that costs money needs an account.
+- Plans and monthly limits are in `lib/plans.ts` (Free / Mid $14.99 / Premium $29). Change numbers there only.
+- Fact checks and prep sheets use one from the monthly allowance each. Live time is counted one minute at a time while listening.
+- Every AI call's real cost is added up per user. When a user reaches `costCeiling` for their plan (75% of the price), they're paused until the 1st, so no account can cost more than it pays.
+- Payments use Stripe Checkout. The app creates the Stripe products and prices itself, and the billing page (change plan, card, cancel). No webhook is needed: the app asks Stripe for each user's plan and remembers it for an hour.
+- Total AI spend this month across all users is kept in Redis under `cost:all:YYYY-MM` (in millionths of a dollar).
 
 ## Running it on a computer (for developers)
 ```
@@ -25,4 +33,4 @@ npm run dev                   # opens on http://localhost:3000
 ```
 
 ## Not in this version yet
-Accounts and sign-in, Stripe payments and the Free / Mid / Premium limits, saved debate history, reviewing a video clip by link.
+Annual plans, top-up packs, saved debate history, reviewing a video clip by link.

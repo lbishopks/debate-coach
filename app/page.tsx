@@ -1,13 +1,17 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { SignInButton, SignUpButton, UserButton, useAuth } from "@clerk/nextjs";
 import { DeepgramListener, type Segment } from "@/lib/deepgram";
 
 type Comeback = { kind: string; text: string };
 type Batch = { id: number; items: Comeback[] };
 type Line = { t: number; text: string; speaker?: number };
 type Fact = { claim: string; verdict: string; why: string; sources: { title: string; url: string }[] };
-type Screen = "setup" | "live" | "prep" | "fact";
+type Screen = "setup" | "live" | "prep" | "fact" | "plans";
+type Limits = { live: number; fact: number; prep: number };
+type PlanInfo = { id: string; name: string; priceCents: number; limits: Limits; blurb: string };
+type Me = { plan: string; used: Limits; limits: Limits; paused: boolean; billing: boolean; plans: PlanInfo[] };
 
 // The browser's built-in speech recognition (Chrome, Edge, Safari). Typed loosely on purpose.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -38,16 +42,32 @@ function useSaved(key: string, initial: string) {
   return [v, set] as const;
 }
 
-async function api<T>(path: string, body: object, code: string): Promise<T & { demo?: boolean }> {
+/** An error from our server. `upgrade` means a higher plan would allow it. */
+class ApiError extends Error {
+  upgrade: boolean;
+  constructor(message: string, upgrade = false) {
+    super(message);
+    this.upgrade = upgrade;
+  }
+}
+
+async function api<T>(path: string, body: object = {}): Promise<T & { demo?: boolean }> {
   const res = await fetch(path, {
     method: "POST",
-    headers: { "Content-Type": "application/json", "x-access-code": code },
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
   const data = await res.json().catch(() => ({ error: "Bad response from server." }));
-  if (!res.ok) throw new Error(data.error || "Request failed.");
+  if (!res.ok) throw new ApiError(data.error || "Request failed.", Boolean(data.upgrade));
   return data;
 }
+
+const hours = (min: number) => {
+  const h = Math.floor(min / 60);
+  const m = min % 60;
+  return h && m ? `${h}h ${m}m` : h ? `${h}h` : `${m}m`;
+};
+const money = (cents: number) => (cents ? `$${(cents / 100).toFixed(2).replace(/\.00$/, "")}` : "$0");
 
 async function copy(text: string) {
   try {
@@ -134,10 +154,14 @@ function Sheet({ md }: { md: string }) {
 }
 
 export default function Home() {
+  const { isLoaded, isSignedIn } = useAuth();
   const [screen, setScreen] = useState<Screen>("setup");
+  const [me, setMeInfo] = useState<Me | null>(null);
+  const [meErr, setMeErr] = useState("");
+  const [planNote, setPlanNote] = useState("");
+  const [billingBusy, setBillingBusy] = useState("");
   const [topic, setTopic] = useSaved("dc.topic", "");
   const [side, setSide] = useSaved("dc.side", "");
-  const [code, setCode] = useSaved("dc.code", "");
   const [every, setEvery] = useSaved("dc.every", "15");
   const [demo, setDemo] = useState(false);
 
@@ -151,7 +175,7 @@ export default function Home() {
   const [liveErr, setLiveErr] = useState("");
   const [typed, setTyped] = useState("");
   const [dgAvailable, setDgAvailable] = useState(false);
-  const [me, setMe] = useState<number | null>(null);
+  const [mine, setMe] = useState<number | null>(null);
   const meRef = useRef<number | null>(null);
   const dgRef = useRef<DeepgramListener | null>(null);
   const recRef = useRef<Recognizer>(null);
@@ -178,8 +202,51 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
-    meRef.current = me;
-  }, [me]);
+    meRef.current = mine;
+  }, [mine]);
+
+  // ----- Account, plan and what's left this month -----
+  const refreshMe = useCallback(async () => {
+    try {
+      const r = await fetch("/api/me");
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error || "Couldn't load your plan.");
+      setMeInfo(d);
+      setMeErr("");
+    } catch (e) {
+      setMeErr((e as Error).message);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isSignedIn) {
+      setMeInfo(null);
+      return;
+    }
+    const url = new URL(window.location.href);
+    const back = url.searchParams.get("billing");
+    if (back) window.history.replaceState(null, "", url.pathname);
+    // Coming back from Stripe: ask Stripe for the new plan right away.
+    (back === "done" ? api("/api/billing/sync").catch(() => {}) : Promise.resolve()).then(refreshMe);
+  }, [isSignedIn, refreshMe]);
+
+  const openBilling = async (plan?: string) => {
+    setBillingBusy(plan || "portal");
+    setPlanNote("");
+    try {
+      const d = await api<{ url: string }>(plan ? "/api/billing/checkout" : "/api/billing/portal", plan ? { plan } : {});
+      window.location.href = d.url;
+    } catch (e) {
+      setPlanNote((e as Error).message);
+      setBillingBusy("");
+    }
+  };
+
+  const showPlans = (note = "") => {
+    setPlanNote(note);
+    setScreen("plans");
+    window.scrollTo({ top: 0 });
+  };
 
   /** Name for a speaker number, given who "me" is. */
   const label = useCallback((sp: number | undefined, mine: number | null) => {
@@ -221,7 +288,7 @@ export default function Home() {
       setLiveBusy(true);
       setLiveErr("");
       try {
-        const data = await api<{ comebacks: Comeback[] }>("/api/comebacks", { transcript, topic, side }, code);
+        const data = await api<{ comebacks: Comeback[] }>("/api/comebacks", { transcript, topic, side });
         setDemo(Boolean(data.demo));
         setBatches((b) => [{ id: Date.now(), items: data.comebacks }, ...b].slice(0, 8));
       } catch (e) {
@@ -231,7 +298,7 @@ export default function Home() {
         setLiveBusy(false);
       }
     },
-    [topic, side, code]
+    [topic, side]
   );
 
   // Every N seconds, if new speech came in, ask for comebacks.
@@ -249,6 +316,26 @@ export default function Home() {
     return () => clearInterval(id);
   }, [listening, every, getComebacks, recentText]);
 
+  // While listening, use one minute of live time each minute. Stops when time runs out.
+  const stopListeningRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    if (!listening) return;
+    const tick = async () => {
+      try {
+        const d = await api<{ left: number }>("/api/live/tick", { deepgram: Boolean(dgRef.current) });
+        setMeInfo((m) => (m ? { ...m, used: { ...m.used, live: m.limits.live - d.left } } : m));
+      } catch (e) {
+        if (e instanceof ApiError && /live|fair-use|log in/i.test(e.message)) {
+          stopListeningRef.current();
+          setLiveErr(e.message);
+        }
+      }
+    };
+    tick();
+    const id = setInterval(tick, 60_000);
+    return () => clearInterval(id);
+  }, [listening]);
+
   const keepAwake = async () => {
     try {
       wakeRef.current = await navigator.wakeLock?.request("screen");
@@ -261,7 +348,7 @@ export default function Home() {
     if (wantRef.current) return;
     const fetchToken = async (): Promise<string | null> => {
       try {
-        const r = await fetch("/api/stt-token", { method: "POST", headers: { "x-access-code": code } });
+        const r = await fetch("/api/stt-token", { method: "POST" });
         const d = await r.json();
         return d.token ?? null;
       } catch {
@@ -365,7 +452,12 @@ export default function Home() {
     wakeRef.current = null;
   };
 
+  stopListeningRef.current = stopListening;
+
+  const liveLeft = me ? me.limits.live - me.used.live : 0;
   const goLive = () => {
+    if (me && me.limits.live <= 0) return showPlans("Live comebacks are on Mid and Premium. Pick a plan to go live.");
+    if (me && liveLeft <= 0) return showPlans("You've used all your live hours this month. They reset on the 1st.");
     setScreen("live");
     if (supported) startListening();
     window.scrollTo({ top: 0 });
@@ -386,20 +478,24 @@ export default function Home() {
   const [fact, setFact] = useState<Fact | null>(null);
   const [factBusy, setFactBusy] = useState(false);
   const [factErr, setFactErr] = useState("");
+  const [factUpgrade, setFactUpgrade] = useState(false);
 
   const runFact = async (text: string) => {
     if (!text.trim()) return;
     setFactBusy(true);
     setFactErr("");
+    setFactUpgrade(false);
     setFact(null);
     try {
-      const data = await api<Fact>("/api/factcheck", { claim: text }, code);
+      const data = await api<Fact>("/api/factcheck", { claim: text });
       setDemo(Boolean(data.demo));
       setFact(data);
     } catch (e) {
       setFactErr((e as Error).message);
+      setFactUpgrade(e instanceof ApiError && e.upgrade);
     } finally {
       setFactBusy(false);
+      refreshMe();
     }
   };
 
@@ -422,18 +518,21 @@ export default function Home() {
   const [sheet, setSheet] = useState("");
   const [prepBusy, setPrepBusy] = useState(false);
   const [prepErr, setPrepErr] = useState("");
+  const [prepUpgrade, setPrepUpgrade] = useState(false);
 
   const runPrep = async () => {
     setPrepBusy(true);
     setPrepErr("");
     try {
-      const data = await api<{ sheet: string }>("/api/prep", { topic, side, notes }, code);
+      const data = await api<{ sheet: string }>("/api/prep", { topic, side, notes });
       setDemo(Boolean(data.demo));
       setSheet(data.sheet);
     } catch (e) {
       setPrepErr((e as Error).message);
+      setPrepUpgrade(e instanceof ApiError && e.upgrade);
     } finally {
       setPrepBusy(false);
+      refreshMe();
     }
   };
 
@@ -457,7 +556,7 @@ export default function Home() {
     else turns.push({ sp: l.speaker, text: l.text });
   }
 
-  const whoCard = dgAvailable && speakers.length > 0 && me === null && (
+  const whoCard = dgAvailable && speakers.length > 0 && mine === null && (
     <div className="factbox" style={{ borderLeftColor: "var(--accent)" }}>
       <h2 style={{ margin: "0 0 4px" }}>Which one is you?</h2>
       <p className="hint" style={{ marginTop: 0 }}>Tap your voice once. Then comebacks only answer the other side.</p>
@@ -476,15 +575,120 @@ export default function Home() {
 
   // ================= SCREENS =================
 
+  const planName = me ? me.plans.find((p) => p.id === me.plan)?.name ?? me.plan : "";
+  const left = me && {
+    live: Math.max(0, me.limits.live - me.used.live),
+    fact: Math.max(0, me.limits.fact - me.used.fact),
+    prep: Math.max(0, me.limits.prep - me.used.prep),
+  };
+  const account = (
+    <div className="acct">
+      {me && (
+        <button className="badge plan" onClick={() => showPlans()} title="See plans">
+          {planName}
+        </button>
+      )}
+      <UserButton />
+    </div>
+  );
+  const usageLine = me && left && (
+    <p className="hint usage">
+      Left this month:{" "}
+      {me.limits.live > 0 && <><b>{hours(left.live)}</b> live · </>}
+      <b>{left.fact}</b> fact checks · <b>{left.prep}</b> prep sheets
+      {me.paused && <> · <span className="error-inline">paused until the 1st (fair-use limit)</span></>}
+      {" · "}
+      <button className="link" onClick={() => showPlans()}>{me.plan === "free" ? "Upgrade" : "Plan & billing"}</button>
+    </p>
+  );
+  const upgradeBtn = (
+    <button className="btn primary" style={{ marginTop: 8 }} onClick={() => showPlans()}>See plans</button>
+  );
+
+  if (!isLoaded) {
+    return <div className="wrap" style={{ maxWidth: 560 }}><p className="hint">Loading…</p></div>;
+  }
+
+  if (!isSignedIn) {
+    return (
+      <div className="wrap" style={{ maxWidth: 560 }}>
+        <header>
+          <div className="logo">Debate<span>Coach</span></div>
+        </header>
+        <h1 className="screen-title">Win your TikTok debates</h1>
+        <p className="sub">
+          Live comebacks while you debate, instant fact checks with sources, and prep sheets before you go live.
+        </p>
+        <div className="card stack">
+          <SignUpButton mode="modal">
+            <button className="btn big primary">Create a free account</button>
+          </SignUpButton>
+          <SignInButton mode="modal">
+            <button className="btn big">Log in</button>
+          </SignInButton>
+          <p className="hint">Free includes 5 fact checks and 2 prep sheets a month. Live help is on Mid and Premium.</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (screen === "plans") {
+    return (
+      <div className="wrap" style={{ maxWidth: 900 }}>
+        <header>
+          <button className="link" onClick={() => setScreen("setup")}>← Back</button>
+          {account}
+        </header>
+        <h1 className="screen-title">Plans</h1>
+        <p className="sub">Monthly limits reset on the 1st. Cancel any time.</p>
+        {planNote && <p className="error">{planNote}</p>}
+        {meErr && <p className="error">{meErr}</p>}
+        {me && !me.billing && <p className="error">Payments aren&apos;t switched on yet.</p>}
+        <div className="plans">
+          {(me?.plans ?? []).map((p) => {
+            const current = me?.plan === p.id;
+            return (
+              <div key={p.id} className={`card plancard ${current ? "current" : ""}`}>
+                <h2>{p.name}</h2>
+                <div className="price">{money(p.priceCents)}<span>{p.priceCents ? " / month" : ""}</span></div>
+                <p className="hint">{p.blurb}</p>
+                <ul>
+                  <li>{p.limits.live > 0 ? `${hours(p.limits.live)} of live comebacks` : "No live comebacks"}</li>
+                  <li>{p.limits.fact} fact checks</li>
+                  <li>{p.limits.prep} prep sheets</li>
+                </ul>
+                {current ? (
+                  <p className="badge">Your plan</p>
+                ) : p.priceCents > 0 ? (
+                  <button className="btn primary" disabled={!me?.billing || Boolean(billingBusy)} onClick={() => openBilling(p.id)}>
+                    {billingBusy === p.id ? "Opening…" : me?.plan === "free" ? `Get ${p.name}` : `Switch to ${p.name}`}
+                  </button>
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
+        {me && me.plan !== "free" && (
+          <button className="btn" disabled={Boolean(billingBusy)} onClick={() => openBilling()}>
+            {billingBusy === "portal" ? "Opening…" : "Manage billing, change card or cancel"}
+          </button>
+        )}
+      </div>
+    );
+  }
+
   if (screen === "setup") {
     return (
       <div className="wrap" style={{ maxWidth: 560 }}>
         <header>
           <div className="logo">Debate<span>Coach</span></div>
           {demoBadge}
+          {account}
         </header>
         <h1 className="screen-title">What are you debating?</h1>
         <p className="sub">Set this once. Then tap Go live and put this device next to your phone.</p>
+        {usageLine}
+        {meErr && <p className="error">{meErr}</p>}
 
         <div className="card stack">
           <div>
@@ -502,7 +706,7 @@ export default function Home() {
           </div>
 
           <button className="btn big primary" onClick={goLive} style={{ marginTop: 16 }}>
-            ● Go live
+            {me && me.limits.live <= 0 ? "● Go live (Mid & Premium)" : "● Go live"}
           </button>
           {!supported && (
             <p className="error">
@@ -522,10 +726,6 @@ export default function Home() {
                   <option value="20">20 seconds</option>
                   <option value="30">30 seconds</option>
                 </select>
-              </div>
-              <div>
-                <label>Access code (if you have one)</label>
-                <input value={code} onChange={(e) => setCode(e.target.value)} type="password" />
               </div>
             </div>
           </details>
@@ -566,6 +766,8 @@ export default function Home() {
               {prepBusy ? "Building your prep sheet…" : "Build prep sheet"}
             </button>
             {prepErr && <div className="error">{prepErr}</div>}
+            {prepUpgrade && upgradeBtn}
+            {usageLine}
           </div>
           <div className="card">
             <h2>Prep sheet</h2>
@@ -598,7 +800,9 @@ export default function Home() {
             {factBusy ? "Checking…" : "Check it"}
           </button>
           {factErr && <div className="error">{factErr}</div>}
+          {factUpgrade && upgradeBtn}
           {fact && <div style={{ marginTop: 6 }}><FactResult fact={fact} /></div>}
+          {usageLine}
         </div>
       </div>
     );
@@ -611,7 +815,9 @@ export default function Home() {
         <button className="link" onClick={endDebate} title="End debate">✕</button>
         <button className="topic link" style={{ textAlign: "left", color: "inherit" }} onClick={() => setEditing((e) => !e)}>
           <b>{topic || "Live debate"}</b>
-          <span>{side ? `You: ${side} · ` : ""}✎ change topic</span>
+          <span>
+            {side ? `You: ${side} · ` : ""}✎ change topic{me && me.limits.live > 0 ? ` · ${hours(Math.max(0, liveLeft))} left` : ""}
+          </span>
         </button>
         {supported && (
           <button className="pill" onClick={listening ? stopListening : startListening}>
@@ -654,6 +860,7 @@ export default function Home() {
               </div>
               {factBusy && <p className="thinking"><span className="dot live" /> Checking what they said…</p>}
               {factErr && <div className="error">{factErr}</div>}
+              {factUpgrade && upgradeBtn}
               {fact && <div style={{ marginTop: 8 }}><FactResult fact={fact} /></div>}
             </div>
           )}
@@ -661,6 +868,7 @@ export default function Home() {
           {whoCard}
           {liveBusy && <p className="thinking"><span className="dot live" /> Getting fresh comebacks…</p>}
           {liveErr && <p className="error">{liveErr}</p>}
+          {liveErr && /live hours|fair-use|paid plans/.test(liveErr) && me?.plan !== "premium" && upgradeBtn}
 
           {latest ? (
             latest.items.map((c, i) => <CopyCard key={`${latest.id}-${i}`} kind={c.kind} text={c.text} />)
@@ -685,8 +893,8 @@ export default function Home() {
           <div className="card">
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
               <h2>What it hears</h2>
-              {me !== null && (
-                <button className="link" onClick={() => setMe(null)}>You = Speaker {me + 1} · change</button>
+              {mine !== null && (
+                <button className="link" onClick={() => setMe(null)}>You = Speaker {mine + 1} · change</button>
               )}
             </div>
             <div className="transcript" ref={scrollRef}>
@@ -695,8 +903,8 @@ export default function Home() {
                   <span key={i}>{tn.text} </span>
                 ) : (
                   <div key={i} style={{ marginBottom: 4 }}>
-                    <b style={{ color: tn.sp === me ? "var(--accent2)" : "var(--accent)" }}>
-                      {me === null ? `Speaker ${tn.sp + 1}` : tn.sp === me ? "You" : `Opponent ${tn.sp + 1}`}:
+                    <b style={{ color: tn.sp === mine ? "var(--accent2)" : "var(--accent)" }}>
+                      {mine === null ? `Speaker ${tn.sp + 1}` : tn.sp === mine ? "You" : `Opponent ${tn.sp + 1}`}:
                     </b>{" "}
                     {tn.text}
                   </div>
