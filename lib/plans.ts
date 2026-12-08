@@ -20,6 +20,8 @@ export type Plan = {
   limits: Record<Meter, number>;
   /** Safety cutoff: the most AI cost (in US dollars) one user may run up in a month. */
   costCeiling: number;
+  /** How many saved sessions (debates, fact checks, prep sheets) the account keeps. Oldest are removed first. */
+  keepHistory: number;
   blurb: string;
 };
 
@@ -30,6 +32,7 @@ export const PLANS: Record<PlanId, Plan> = {
     priceCents: 0,
     limits: { live: 0, fact: 5, prep: 2 },
     costCeiling: 0.6,
+    keepHistory: 3,
     blurb: "Try fact checks and prep",
   },
   mid: {
@@ -38,6 +41,7 @@ export const PLANS: Record<PlanId, Plan> = {
     priceCents: 1499,
     limits: { live: 10 * 60, fact: 60, prep: 15 },
     costCeiling: 0.75 * 14.99,
+    keepHistory: 200,
     blurb: "For debaters who go live a few times a week",
   },
   premium: {
@@ -46,6 +50,7 @@ export const PLANS: Record<PlanId, Plan> = {
     priceCents: 2900,
     limits: { live: 25 * 60, fact: 120, prep: 40 },
     costCeiling: 0.75 * 29,
+    keepHistory: 1000,
     blurb: "For daily live debaters",
   },
 };

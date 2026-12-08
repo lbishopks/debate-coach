@@ -1,0 +1,119 @@
+import { NextResponse } from "next/server";
+import type Anthropic from "@anthropic-ai/sdk";
+import { cleanPrefs, comebackStyleText } from "@/lib/prefs";
+import { LIVE_MODEL, clip, costOf, errorResponse, getClient, isDemo } from "@/lib/server";
+import { allow } from "@/lib/guard";
+import { addCost, rateLimit } from "@/lib/store";
+import { textAndSources } from "@/lib/sources";
+
+export const maxDuration = 60;
+
+// Quick questions during a live debate ("what's the latest inflation rate?"). Fast model, web search
+// only when the answer depends on current facts. Counts as live help (same plan limits and cost cap).
+const SYSTEM = `You answer quick questions for a debater in the middle of a live debate. They glance at your answer for a few seconds.
+Reply in EXACTLY this format, nothing else:
+ANSWER: <the direct answer in one short sentence, with the key number or fact in **bold**>
+- <supporting point under 15 words, useful in the debate, key word in **bold**>
+- <optional second point>
+- <optional third point>
+DATE: <how current the key fact is, e.g. "Oct 2026 CPI" or "2025 census"; leave empty if timeless>
+Rules:
+- Search the web for anything that changes over time (numbers, laws, polls, news, people's current roles). Use the most recent data you can find and say when it is from. Don't search for timeless facts (definitions, history, scripture, logic).
+- If the question is ambiguous, answer the most likely meaning given the debate topic.
+- Be accurate and neutral on politics and religion. If it is a matter of opinion or the facts are unclear, say so in the answer.
+- Plain words. No preamble, no sign-off.`;
+
+// The user typed their own argument: give it back stronger, with backing and its weak spot.
+const ARGUMENT = `You help a debater in the middle of a live debate. They typed their OWN argument. Make it stronger and check it.
+Reply in EXACTLY this format, nothing else:
+ANSWER: <their argument rewritten to be sharper and more persuasive, ready to say out loud, under 45 words, 1-3 key words in **bold**. Keep their meaning and side.>
+- <a fact or example that backs it, under 15 words, with the number in **bold** (search for current numbers)>
+- <optional second backing point>
+- Watch out: <the main weak spot or the counter they will hear, or any factual error in what they typed, under 18 words>
+DATE: <how current the key fact is; empty if none>
+Rules:
+- Search the web to check any numbers or facts they used and to find backing that changes over time. Correct wrong facts in the Watch out line.
+- Use what was just heard to make it answer the opponent directly when that fits.
+- Attack arguments, not people. No slurs or insults about religion, race or identity.
+- Plain words. No preamble.`;
+
+function parse(text: string) {
+  const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
+  const answer = (lines.find((l) => l.startsWith("ANSWER:")) ?? lines[0] ?? "").replace(/^ANSWER:\s*/, "");
+  const date = (lines.find((l) => l.startsWith("DATE:")) ?? "").replace(/^DATE:\s*/, "");
+  const points = lines
+    .filter((l) => /^[-•*]\s/.test(l))
+    .map((l) => l.replace(/^[-•*]\s*/, ""))
+    .slice(0, 3);
+  return { answer, points, date };
+}
+
+export async function POST(req: Request) {
+  const body = await req.json().catch(() => ({}));
+  const question = clip(body.question, 600);
+  const kind = body.kind === "argument" ? "argument" : "question";
+  if (!question) return NextResponse.json({ error: "Type a question first." }, { status: 400 });
+  const topic = clip(body.topic, 300);
+  const side = clip(body.side, 300);
+  const heard = clip(body.heard, 1500);
+  const prefs = cleanPrefs(body.prefs);
+  const who = await allow("live");
+  if (who instanceof NextResponse) return who;
+  if (!(await rateLimit(`ask:${who.uid}`, 8, 60))) {
+    return NextResponse.json({ error: "Too many questions at once. Try again in a few seconds." }, { status: 429 });
+  }
+
+  if (isDemo()) {
+    return NextResponse.json({
+      demo: true,
+      question,
+      answer: kind === "argument" ? `Demo: your point, **sharper**: ${question}` : "Demo mode: **no real answer** without an API key.",
+      points: ["Add an API key to get **real answers** with sources"],
+      date: "",
+      sources: [],
+    });
+  }
+
+  try {
+    const client = getClient();
+    const messages: Anthropic.Beta.Messages.BetaMessageParam[] = [
+      {
+        role: "user",
+        content:
+          `Debate topic: ${topic || "(not given)"}\nMy side: ${side || "(not given)"}\n` +
+          (heard ? `Just heard in the debate: """${heard}"""\n` : "") +
+          `Answer in ${prefs.language}.\n\n${kind === "argument" ? "My argument" : "Question"}: ${question}`,
+      },
+    ];
+    let res: Anthropic.Beta.Messages.BetaMessage | null = null;
+    let spent = 0;
+    for (let i = 0; i < 3; i++) {
+      res = await client.beta.messages.create({
+        model: LIVE_MODEL,
+        max_tokens: 3000,
+        output_config: { effort: "low" },
+        // Fixed instructions first and cached; the per-user and per-day parts after them.
+        system: [
+          { type: "text", text: kind === "argument" ? ARGUMENT : SYSTEM, cache_control: { type: "ephemeral" } },
+          {
+            type: "text",
+            text: `${kind === "argument" ? `The debater's style: ${comebackStyleText(prefs)}\n` : ""}Today is ${new Date().toDateString()}.`,
+          },
+        ],
+        tools: [{ type: "web_search_20260318", name: "web_search", max_uses: 2 }],
+        messages,
+      });
+      spent += costOf(res.model, res.usage);
+      if (res.stop_reason !== "pause_turn") break;
+      messages.push({ role: "assistant", content: res.content });
+    }
+    await addCost(who.uid, spent, "ask").catch(console.error);
+    if (!res || res.stop_reason === "refusal") {
+      return NextResponse.json({ error: "The AI couldn't answer that one." }, { status: 422 });
+    }
+    const { text, sources } = textAndSources(res.content, 3);
+    return NextResponse.json({ question, ...parse(text), sources });
+  } catch (err) {
+    return errorResponse(err);
+  }
+}

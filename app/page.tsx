@@ -3,9 +3,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { SignInButton, SignUpButton, UserButton, useAuth, useClerk } from "@clerk/nextjs";
 import Link from "next/link";
-import { CopyCard, FactResult, Rich, type Fact } from "@/components/Cards";
+import { CopyCard, FactResult, Rich, Sheet, copyText, plain, type Fact } from "@/components/Cards";
+import { FeedbackProvider, Vote } from "@/components/Feedback";
+import { type Pin, PinButton, PinProvider, PinnedStrip } from "@/components/Pins";
 import { DeepgramListener, type Segment } from "@/lib/deepgram";
-import { DEFAULT_PREFS, LANGUAGES, LENGTHS, STYLES, STYLE_HELP, TONES, TONE_HELP, type Prefs, cleanPrefs } from "@/lib/prefs";
+import { BELIEFS_MAX, DEFAULT_PREFS, LANGUAGES, LENGTHS, STYLES, STYLE_HELP, TONES, TONE_HELP, type Prefs, cleanPrefs } from "@/lib/prefs";
 import { type Debate, newDebateId, saveDebate } from "@/lib/history";
 
 type Comeback = { kind: string; text: string };
@@ -21,7 +23,9 @@ type Me = { plan: string; used: Limits; limits: Limits; paused: boolean; billing
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Recognizer = any;
 
+const SPEEDS = ["Normal", "Fast"] as const;
 const WINDOW_MS = 60_000; // send the last 60 seconds of speech
+const MIN_GAP_MS = 6_000; // live answers at most every 6 s (server allows 10 a minute)
 
 const SUGGESTED = [
   "Does God exist?",
@@ -73,33 +77,6 @@ const hours = (min: number) => {
 };
 const money = (cents: number) => (cents ? `$${(cents / 100).toFixed(2).replace(/\.00$/, "")}` : "$0");
 
-/** Tiny Markdown renderer for the prep sheet: headings, bullets, bold. */
-function Sheet({ md }: { md: string }) {
-  const bold = (s: string) =>
-    s.split(/(\*\*[^*]+\*\*)/g).map((p, i) =>
-      p.startsWith("**") ? <strong key={i}>{p.slice(2, -2)}</strong> : <span key={i}>{p}</span>
-    );
-  const out: React.ReactNode[] = [];
-  let list: string[] = [];
-  const flush = () => {
-    if (list.length) out.push(<ul key={out.length}>{list.map((l, i) => <li key={i}>{bold(l)}</li>)}</ul>);
-    list = [];
-  };
-  for (const raw of md.split("\n")) {
-    const line = raw.trim();
-    if (/^#{1,4}\s/.test(line)) {
-      flush();
-      out.push(<h2 key={out.length}>{line.replace(/^#+\s*/, "")}</h2>);
-    } else if (/^([-*]|\d+\.)\s/.test(line)) {
-      list.push(line.replace(/^([-*]|\d+\.)\s*/, ""));
-    } else if (line) {
-      flush();
-      out.push(<p key={out.length}>{bold(line)}</p>);
-    }
-  }
-  flush();
-  return <div className="sheet">{out}</div>;
-}
 
 export default function Home() {
   const { isLoaded, isSignedIn } = useAuth();
@@ -121,6 +98,10 @@ export default function Home() {
   const [topic, setTopic] = useSaved("dc.topic", "");
   const [side, setSide] = useSaved("dc.side", "");
   const [every, setEvery] = useSaved("dc.every", "15");
+  // "ask": it listens for context and answers what the user asks or types (default).
+  // "auto": it also sends comebacks and talking points on its own as they talk.
+  const [mode, setMode] = useSaved("dc.mode", "ask");
+  const auto = mode === "auto";
   const [demo, setDemo] = useState(false);
   const [prefsRaw, setPrefsRaw] = useSaved("dc.prefs", "");
   const prefs: Prefs = (() => {
@@ -139,6 +120,9 @@ export default function Home() {
   const [quickTopic, setQuickTopic] = useState<string | null>(null); // the quick type box
   const [switched, setSwitched] = useState<{ from: string; side: string } | null>(null);
   const dismissedRef = useRef(new Set<string>());
+  const cutRef = useRef(0); // speech before this time is about an old subject: don't send it
+  const subjectGenRef = useRef(0); // goes up on every subject change; answers asked earlier are dropped
+  const skipWarmupRef = useRef(false); // the New subject answer already brought fresh points
   const recent: { topic: string; side: string }[] = (() => {
     try {
       return JSON.parse(recentRaw);
@@ -148,10 +132,15 @@ export default function Home() {
   })();
   const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9 ]/g, "").trim();
 
-  /** Switch subject instantly. Listening keeps going. */
-  const switchTopic = (t: string, newSide?: string) => {
+  /**
+   * Switch subject instantly. Listening keeps going. Speech from before the switch is no longer
+   * sent (`keepMs` keeps the last few seconds, for switches the AI noticed from what was just said).
+   */
+  const switchTopic = (t: string, newSide?: string, keepMs = 0) => {
     t = t.trim();
     if (!t || norm(t) === norm(topic)) return;
+    cutRef.current = Date.now() - keepMs;
+    subjectGenRef.current++;
     const remembered = recent.find((r) => norm(r.topic) === norm(t))?.side;
     const list = [{ topic, side }, ...recent].filter((r, i, a) => r.topic && norm(r.topic) !== norm(t) && a.findIndex((x) => norm(x.topic) === norm(r.topic)) === i);
     setRecentRaw(JSON.stringify(list.slice(0, 6)));
@@ -170,10 +159,13 @@ export default function Home() {
 
   const onTopicHeard = (t?: string) => {
     if (!t || norm(t) === norm(topic) || dismissedRef.current.has(norm(t))) return;
-    // Ignore tiny rewordings of the current topic ("Gun control" vs "Gun control laws").
-    const a = new Set(norm(t).split(" ")), b = norm(topic).split(" ");
-    if (topic && b.filter((w) => w.length > 3 && a.has(w)).length >= Math.min(2, b.length)) return;
-    if (autoTopic) switchTopic(t);
+    // Ignore rewordings of the current topic ("Gun control" vs "Gun control laws"):
+    // most of the new topic's main words are already in the old one.
+    const stem = (w: string) => w.slice(0, 5);
+    const old = new Set(norm(topic).split(" ").filter((w) => w.length > 3).map(stem));
+    const fresh = norm(t).split(" ").filter((w) => w.length > 3).map(stem);
+    if (topic && fresh.length && fresh.filter((w) => old.has(w)).length / fresh.length > 0.5) return;
+    if (autoTopic) switchTopic(t, undefined, 20_000);
     else setHeardTopic(t);
   };
 
@@ -195,7 +187,11 @@ export default function Home() {
   const recRef = useRef<Recognizer>(null);
   const wantRef = useRef(false);
   const linesRef = useRef<Line[]>([]);
-  const lastSentRef = useRef(0);
+  const lastSentRef = useRef(0); // time of the newest line already sent to the AI
+  const lastCallRef = useRef(0);
+  const pendingRef = useRef(false);
+  const sendFreshRef = useRef<() => void>(() => {});
+  const laterRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const busyRef = useRef(false);
   const wakeRef = useRef<WakeLockSentinel | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -335,7 +331,7 @@ export default function Home() {
   // Recent speech as text. With speaker labels: one "NAME: words" line per turn.
   const recentText = useCallback(
     (ms = WINDOW_MS, opponentsOnly = false) => {
-      const cutoff = Date.now() - ms;
+      const cutoff = Math.max(Date.now() - ms, cutRef.current);
       let recent = linesRef.current.filter((l) => l.t >= cutoff);
       const mine = meRef.current;
       if (opponentsOnly && mine !== null) recent = recent.filter((l) => l.speaker !== mine);
@@ -353,14 +349,16 @@ export default function Home() {
   );
 
   const getComebacks = useCallback(
-    async (transcript: string, warmup = false) => {
+    async (transcript: string, warmup = false, newSubject = false) => {
       if ((!transcript.trim() && !warmup) || busyRef.current) return;
       const askedIn = debateRef.current?.id; // results belong to the debate that asked
+      const gen = subjectGenRef.current;
       busyRef.current = true;
       if (transcript.trim()) setLiveBusy(true);
       setLiveErr("");
       try {
-        const data = await api<{ comebacks: Comeback[]; claim?: string; points?: string[]; topic_now?: string }>("/api/comebacks", { transcript, topic, side, prefs, warmup });
+        const data = await api<{ comebacks: Comeback[]; claim?: string; points?: string[]; topic_now?: string }>("/api/comebacks", { transcript, topic, side, prefs, warmup, newSubject });
+        if (gen !== subjectGenRef.current) return; // the subject changed while this was running
         if (data.points?.length) {
           setPoints(data.points);
           setPointsAt(Date.now());
@@ -370,33 +368,74 @@ export default function Home() {
           const batch: Batch = { id: Date.now(), items: data.comebacks, claim: data.claim };
           if (askedIn) ownerRef.current.set(batch, askedIn);
           setBatches((b) => [batch, ...b].slice(0, 8));
-          onTopicHeard(data.topic_now);
+          if (newSubject && data.topic_now) {
+            // The user said the subject changed: take the AI's new subject without second-guessing it.
+            if (norm(data.topic_now) !== norm(topic)) skipWarmupRef.current = true;
+            dismissedRef.current.delete(norm(data.topic_now));
+            switchTopic(data.topic_now, undefined, 20_000);
+          } else onTopicHeard(data.topic_now);
         }
       } catch (e) {
         setLiveErr((e as Error).message);
       } finally {
         busyRef.current = false;
         setLiveBusy(false);
+        if (pendingRef.current) {
+          pendingRef.current = false;
+          setTimeout(() => sendFreshRef.current(), 0);
+        }
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [topic, side, prefsRaw]
   );
 
-  // Every N seconds, if new speech came in, ask for comebacks.
+  // Sends everything said since the last request (plus some context before it), so nothing is skipped.
+  // If a request is still running, it waits and sends right after it finishes.
+  const sendFresh = useCallback(() => {
+    if (busyRef.current) {
+      pendingRef.current = true;
+      return;
+    }
+    const mine = meRef.current;
+    const others = mine === null ? linesRef.current : linesRef.current.filter((l) => l.speaker !== mine);
+    const newest = others.at(-1)?.t ?? 0;
+    if (newest <= lastSentRef.current) return;
+    // Stay under the server's limit (COMEBACKS_PER_MINUTE = 10): at most one call every 6 s.
+    const wait = MIN_GAP_MS - (Date.now() - lastCallRef.current);
+    if (wait > 0) {
+      clearTimeout(laterRef.current);
+      laterRef.current = setTimeout(() => sendFreshRef.current(), wait);
+      return;
+    }
+    const ms = Math.min(5 * 60_000, Math.max(WINDOW_MS, Date.now() - lastSentRef.current + 20_000));
+    lastSentRef.current = newest;
+    lastCallRef.current = Date.now();
+    getComebacks(recentText(ms));
+  }, [getComebacks, recentText]);
   useEffect(() => {
-    if (!listening) return;
-    const id = setInterval(() => {
-      const mine = meRef.current;
-      const others = mine === null ? linesRef.current : linesRef.current.filter((l) => l.speaker !== mine);
-      const newest = others.at(-1)?.t ?? 0;
-      if (newest > lastSentRef.current) {
-        lastSentRef.current = newest;
-        getComebacks(recentText());
-      }
-    }, Math.max(8, Number(every) || 15) * 1000);
-    return () => clearInterval(id);
-  }, [listening, every, getComebacks, recentText]);
+    sendFreshRef.current = sendFresh;
+  }, [sendFresh]);
+
+  // Answer as soon as the other side pauses (about 1 second of quiet), not only on the timer.
+  useEffect(() => {
+    if (!listening || !auto) return;
+    const last = lines.at(-1);
+    if (!last || (meRef.current !== null && last.speaker === meRef.current)) return;
+    const gap = Math.max(1200, MIN_GAP_MS - (Date.now() - lastCallRef.current));
+    const id = setTimeout(sendFresh, gap);
+    return () => clearTimeout(id);
+  }, [lines, listening, auto, sendFresh]);
+
+  // Safety net: every N seconds, send anything new that hasn't been answered yet.
+  useEffect(() => {
+    if (!listening || !auto) return;
+    const id = setInterval(sendFresh, Math.max(5, Number(every) || 15) * 1000);
+    return () => {
+      clearInterval(id);
+      clearTimeout(laterRef.current);
+    };
+  }, [listening, every, auto, sendFresh]);
 
   // While listening, use one minute of live time each minute. Stops when time runs out.
   const stopListeningRef = useRef<() => void>(() => {});
@@ -540,11 +579,15 @@ export default function Home() {
 
   // Fresh talking points when the debate starts and whenever the topic changes.
   useEffect(() => {
-    if (screen !== "live") return;
+    if (screen !== "live" || !auto) return;
+    if (skipWarmupRef.current) {
+      skipWarmupRef.current = false;
+      return;
+    }
     const id = setTimeout(() => getComebacks(recentText(), true), 1200);
     return () => clearTimeout(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [screen, topic]);
+  }, [screen, topic, auto]);
 
   const goLive = () => {
     if (me && me.limits.live <= 0) return showPlans("Live comebacks are on Mid and Premium. Pick a plan to go live.");
@@ -557,7 +600,7 @@ export default function Home() {
 
   const endDebate = () => {
     stopListening();
-    saveHistory();
+    saveHistory(true);
     debateRef.current = null;
     setScreen("setup");
   };
@@ -567,14 +610,62 @@ export default function Home() {
     const text = typed.trim();
     if (!text) return;
     const t = Date.now();
-    lastSentRef.current = t;
     setLines((l) => [...l, { t, text }].slice(-300));
+    if (busyRef.current) {
+      pendingRef.current = true; // sent right after the current answer arrives
+      return;
+    }
+    lastSentRef.current = t;
+    lastCallRef.current = t;
     getComebacks(text);
   };
 
+  // "New subject" button: forget the old subject's speech and answers, and let the AI name the
+  // new subject from the last ~20 seconds. If nothing was said yet, it waits for the next words.
+  const [newSubjectWait, setNewSubjectWait] = useState<"" | "wait" | "find">("");
+  const newSubjectRef = useRef(false);
+  const newSubjectNow = () => {
+    cutRef.current = Date.now() - 20_000;
+    subjectGenRef.current++; // answers still on their way are about the old subject
+    lastSentRef.current = Date.now();
+    setPoints([]);
+    setBatches([]);
+    setHeardTopic("");
+    const text = recentText(20_000);
+    if (!text.trim()) {
+      newSubjectRef.current = true;
+      setNewSubjectWait("wait");
+      return;
+    }
+    newSubjectRef.current = false;
+    setNewSubjectWait("find");
+    // Wait for any answer still running (it will be dropped), then ask about the new subject.
+    const tryNow = () => {
+      if (busyRef.current) return void setTimeout(tryNow, 300);
+      getComebacks(text, false, true).finally(() => setNewSubjectWait(""));
+    };
+    tryNow();
+  };
+
+  // Waiting for words on the new subject: ask as soon as they pause.
+  useEffect(() => {
+    if (!newSubjectRef.current || !lines.length) return;
+    const id = setTimeout(() => {
+      if (newSubjectRef.current) newSubjectNow();
+    }, 1500);
+    return () => clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lines]);
+
   const comebacksNow = () => {
     lastSentRef.current = Date.now();
-    getComebacks(recentText() || linesRef.current.slice(-5).map((l) => l.text).join(" "));
+    getComebacks(recentText() || linesRef.current.filter((l) => l.t >= cutRef.current).slice(-5).map((l) => l.text).join(" "));
+  };
+
+  /** Saves a fact check or prep sheet made outside a live debate as its own history entry. */
+  const saveSingle = (kind: "fact" | "prep", title: string, extra: Partial<Debate>) => {
+    const now = Date.now();
+    saveDebate({ id: newDebateId(), kind, startedAt: now, endedAt: now, topic: title.slice(0, 200), side: kind === "prep" ? side : "", me: null, lines: [], comebacks: [], facts: [], ...extra }, true);
   };
 
   // ----- Fact check -----
@@ -596,6 +687,7 @@ export default function Home() {
       const data = await api<Fact>("/api/factcheck", { claim: text, prefs });
       setDemo(Boolean(data.demo));
       if (askedIn) ownerRef.current.set(data, askedIn);
+      else saveSingle("fact", data.claim || text, { facts: [{ t: Date.now(), claim: data.claim || text, verdict: data.verdict, key: data.key, date: data.date, why: data.why, sources: data.sources }] });
       setFact(data);
     } catch (e) {
       setFactErr((e as Error).message);
@@ -605,6 +697,65 @@ export default function Home() {
       refreshMe();
     }
   };
+
+  // ----- Quick question (live screen) -----
+  type AskKind = "question" | "argument";
+  type AskAnswer = { id: number; kind: AskKind; question: string; answer: string; points: string[]; date: string; sources: { title: string; url: string; age?: string }[]; demo?: boolean };
+  const [ask, setAsk] = useState("");
+  const [askBusy, setAskBusy] = useState<AskKind | "">("");
+  const [askLog, setAskLog] = useState<AskAnswer[]>([]); // newest first
+  const [askOpen, setAskOpen] = useState(false); // the pop-up (Auto mode)
+  const [askErr, setAskErr] = useState("");
+  const [askCopied, setAskCopied] = useState(0);
+  const askRes = askLog[0] ?? null;
+  const askNow = async (kind: AskKind = "question") => {
+    const q = ask.trim();
+    if (!q || askBusy) return;
+    setAskBusy(kind);
+    setAskErr("");
+    setAskOpen(true);
+    try {
+      const data = await api<AskAnswer>("/api/ask", { question: q, kind, topic, side, prefs, heard: recentText(60_000) });
+      setDemo(Boolean(data.demo));
+      setAskLog((l) => [{ ...data, kind, question: q, id: Date.now() }, ...l].slice(0, 20));
+      // Saved with this debate, so it shows up in history (and search).
+      const d = debateRef.current;
+      if (d) {
+        (d.asks ??= []).push({ t: Date.now(), kind, question: q, answer: data.answer, points: data.points, date: data.date || undefined, sources: data.sources.map(({ title, url }) => ({ title, url })) });
+        saveHistory();
+      }
+      setAsk("");
+    } catch (e) {
+      setAskErr((e as Error).message);
+    } finally {
+      setAskBusy("");
+    }
+  };
+  const copyAsk = async (a: AskAnswer) => {
+    await copyText([plain(a.answer), ...a.points.map((p) => "- " + plain(p))].join("\n"));
+    setAskCopied(a.id);
+    setTimeout(() => setAskCopied(0), 1500);
+  };
+  const askCard = (a: AskAnswer, small = false) => (
+    <button key={a.id} className={`ask-body ${small ? "small" : ""}`} onClick={() => copyAsk(a)} title="Tap to copy">
+      <span className="tap">{askCopied === a.id ? "Copied ✓" : "Tap to copy"}</span>
+      <div className="ask-q">{a.kind === "argument" ? "💪 Your argument, stronger" : "❓"} {a.kind === "argument" ? "" : a.question}</div>
+      <div className="ask-answer"><Rich text={a.answer} /></div>
+      {a.points.length > 0 && (
+        <ul>{a.points.map((p, i) => <li key={i} className={/^watch out/i.test(plain(p)) ? "watch" : ""}><Rich text={p} /></li>)}</ul>
+      )}
+      {(a.date || a.sources.length > 0) && (
+        <div className="ask-meta">
+          {a.date && <span className="badge">{a.date}</span>}
+          {a.sources.map((s, i) => (
+            <a key={i} href={s.url} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>
+              {(() => { try { return new URL(s.url).hostname.replace(/^www\./, ""); } catch { return "source"; } })()}
+            </a>
+          ))}
+        </div>
+      )}
+    </button>
+  );
 
   // ----- Say the claim out loud (Fact check screen) -----
   const [dictating, setDictating] = useState(false);
@@ -669,7 +820,7 @@ export default function Home() {
   const factFromLive = () => {
     const text =
       recentText(30_000, true) ||
-      linesRef.current.filter((l) => meRef.current === null || l.speaker !== meRef.current).slice(-3).map((l) => l.text).join(" ");
+      linesRef.current.filter((l) => l.t >= cutRef.current && (meRef.current === null || l.speaker !== meRef.current)).slice(-3).map((l) => l.text).join(" ");
     if (!text) {
       setFactErr("Nothing heard yet to check.");
       return;
@@ -690,9 +841,10 @@ export default function Home() {
     setPrepBusy(true);
     setPrepErr("");
     try {
-      const data = await api<{ sheet: string }>("/api/prep", { topic, side, notes });
+      const data = await api<{ sheet: string }>("/api/prep", { topic, side, notes, prefs });
       setDemo(Boolean(data.demo));
       setSheet(data.sheet);
+      saveSingle("prep", topic, { prep: data.sheet, notes: notes.trim() || undefined });
     } catch (e) {
       setPrepErr((e as Error).message);
       setPrepUpgrade(e instanceof ApiError && e.upgrade);
@@ -751,24 +903,27 @@ export default function Home() {
   const startHistory = () => {
     if (debateRef.current) return;
     const now = Date.now();
-    debateRef.current = { id: newDebateId(), startedAt: now, endedAt: now, topic, side, me: mine, lines: [], comebacks: [], facts: [] };
+    debateRef.current = { id: newDebateId(), kind: "live", startedAt: now, endedAt: now, topic, side, me: mine, lines: [], comebacks: [], facts: [], pins: pins.map((p) => p.text) };
   };
-  const saveHistory = useCallback(() => {
+  const saveHistory = useCallback((now = false) => {
     const d = debateRef.current;
     if (!d) return;
     d.endedAt = Date.now();
-    saveDebate(d);
+    saveDebate(d, now);
   }, []);
 
   useEffect(() => {
     const d = debateRef.current;
     if (!d) return;
+    let added = false;
     for (const l of lines) {
       if (loggedRef.current.has(l)) continue;
       loggedRef.current.add(l);
       d.lines.push({ t: l.t, text: l.text, speaker: l.speaker });
+      added = true;
     }
-  }, [lines]);
+    if (added) saveHistory(); // grouped: sent every few seconds at most
+  }, [lines, saveHistory]);
 
   useEffect(() => {
     const d = debateRef.current;
@@ -803,12 +958,13 @@ export default function Home() {
   // Save if the tab is closed or hidden mid-debate.
   useEffect(() => {
     const onHide = () => {
-      if (document.visibilityState === "hidden") saveHistory();
+      if (document.visibilityState === "hidden") saveHistory(true);
     };
-    window.addEventListener("pagehide", saveHistory);
+    const onClose = () => saveHistory(true);
+    window.addEventListener("pagehide", onClose);
     document.addEventListener("visibilitychange", onHide);
     return () => {
-      window.removeEventListener("pagehide", saveHistory);
+      window.removeEventListener("pagehide", onClose);
       document.removeEventListener("visibilitychange", onHide);
     };
   }, [saveHistory]);
@@ -823,6 +979,26 @@ export default function Home() {
     }
     window.location.replace("/demo");
   }, []);
+
+  // ----- Pins: kept on this device until removed, and saved with each debate -----
+  const [pinsRaw, setPinsRaw] = useSaved("dc.pins", "[]");
+  const pins: Pin[] = (() => {
+    try {
+      return JSON.parse(pinsRaw);
+    } catch {
+      return [];
+    }
+  })();
+  const setPins = (list: Pin[]) => setPinsRaw(JSON.stringify(list.slice(0, 20)));
+  const samePin = (a: Pin, b: Pin) => a.text.replace(/\*\*/g, "") === b.text.replace(/\*\*/g, "");
+  const togglePin = (p: Pin) => (pins.some((x) => samePin(x, p)) ? setPins(pins.filter((x) => !samePin(x, p))) : setPins([p, ...pins]));
+  const pinCtx = { pins, toggle: togglePin };
+  useEffect(() => {
+    if (debateRef.current) debateRef.current.pins = pins.map((p) => p.text);
+  }, [pinsRaw]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Context sent with 👍 / 👎 so feedback can be grouped by topic and style.
+  const fbCtx = { topic, tone: prefs.tone, style: prefs.style };
 
   // ================= SCREENS =================
 
@@ -1016,6 +1192,7 @@ export default function Home() {
               <div>
                 <label>New comebacks every</label>
                 <select value={every} onChange={(e) => setEvery(e.target.value)}>
+                  <option value="5">5 seconds (Fast)</option>
                   <option value="10">10 seconds</option>
                   <option value="15">15 seconds</option>
                   <option value="20">20 seconds</option>
@@ -1031,7 +1208,7 @@ export default function Home() {
           <button className="btn" onClick={() => { setFact(null); setFactErr(""); setScreen("fact"); }}>✓ Fact check something</button>
         </div>
         <button className="btn style-link" onClick={() => setScreen("style")}>
-          🎯 My debate style <span>{prefs.tone} · {prefs.length} · {prefs.style}{prefs.language !== "English" ? ` · ${prefs.language}` : ""}</span>
+          🎯 My debate style <span>{prefs.tone} · {prefs.length} · {prefs.style}{prefs.language !== "English" ? ` · ${prefs.language}` : ""}{prefs.beliefs ? " · ✓ Beliefs" : ""}</span>
         </button>
         <Link className="btn hist-link" href="/history">🕘 Past debates</Link>
         <div className="row account-row">
@@ -1118,11 +1295,32 @@ export default function Home() {
           <Group label="Tone" options={TONES} value={prefs.tone} help={TONE_HELP} best="Sharp" onPick={(tone) => setPref({ tone })} />
           <Group label="Comeback length" options={LENGTHS} value={prefs.length} best="Short" onPick={(length) => setPref({ length })} />
           <Group label="Style" options={STYLES} value={prefs.style} help={STYLE_HELP} best="Mix" onPick={(style) => setPref({ style })} />
+          <Group
+            label="Refresh speed"
+            options={SPEEDS}
+            value={every === "5" ? "Fast" : "Normal"}
+            help={{ Normal: "new comebacks and points about every 15 seconds", Fast: "about every 6 seconds while they talk" }}
+            best="Normal"
+            onPick={(v) => setEvery(v === "Fast" ? "5" : "15")}
+          />
           <div>
             <label>Language</label>
             <select value={prefs.language} onChange={(e) => setPref({ language: e.target.value })}>
               {LANGUAGES.map((l) => <option key={l}>{l}</option>)}
             </select>
+          </div>
+          <div>
+            <label>What I believe (optional)</label>
+            <textarea
+              className="beliefs"
+              value={prefs.beliefs}
+              onChange={(e) => setPref({ beliefs: e.target.value })}
+              maxLength={BELIEFS_MAX}
+              placeholder="Your faith, your politics, the values you care about most. In your own words."
+            />
+            <p className="hint" style={{ margin: "4px 0 0" }}>
+              A sentence or two. Comebacks, talking points and prep will argue from this. {prefs.beliefs.length}/{BELIEFS_MAX}
+            </p>
           </div>
           <div>
             <label>Anything to avoid? (optional)</label>
@@ -1136,6 +1334,7 @@ export default function Home() {
 
   if (screen === "fact") {
     return (
+      <FeedbackProvider value={fbCtx}>
       <div className="wrap" style={{ maxWidth: 640 }}>
         <header>
           <button className="link" onClick={() => setScreen("setup")}>← Back</button>
@@ -1162,11 +1361,14 @@ export default function Home() {
           {usageLine}
         </div>
       </div>
+      </FeedbackProvider>
     );
   }
 
   // ----- LIVE -----
   return (
+    <FeedbackProvider value={fbCtx}>
+    <PinProvider value={pinCtx}>
     <div className="wrap live-wrap">
       <div className="livebar">
         <button className="topic link" style={{ textAlign: "left", color: "inherit" }} onClick={() => setEditing((e) => !e)}>
@@ -1195,6 +1397,11 @@ export default function Home() {
             : "Mic is off. Tap Start listening to turn it on."}
         </div>
       )}
+      <div className="mode-switch" role="group" aria-label="How it helps">
+        <button className={!auto ? "on" : ""} onClick={() => setMode("ask")}>🙋 I ask</button>
+        <button className={auto ? "on" : ""} onClick={() => setMode("auto")}>⚡ Auto comebacks</button>
+        <span className="hint">{auto ? "Sends comebacks on its own as they talk." : "Listens for context. Answers when you ask."}</span>
+      </div>
       <div className="topic-strip">
         {quickTopic === null ? (
           <button className="chip type-chip" onClick={() => setQuickTopic("")}>✎ New topic</button>
@@ -1239,7 +1446,9 @@ export default function Home() {
           <ul>
             <li><b>Stop listening</b> (top right) turns the mic off. Tap again to turn it on.</li>
             <li><b>Tap a comeback</b> to copy it.</li>
-            <li><b>Topic changed?</b> It follows on its own. Or tap a topic chip.</li>
+            <li><b>Type at the bottom:</b> ❓ Ask for a quick answer, or 💪 Stronger to sharpen your own argument.</li>
+            <li><b>⚡ Auto comebacks</b> (top) makes it suggest comebacks on its own.</li>
+            <li><b>Subject changed?</b> Tap <b>🔄 New subject</b> at the bottom. It finds the new subject from what was just said.</li>
           </ul>
           <button className="btn small" onClick={() => { setShowHowTo(false); localStorage.setItem("dc.howto", "1"); }}>Got it</button>
         </div>
@@ -1284,15 +1493,46 @@ export default function Home() {
           )}
 
           {whoCard}
+          {!auto && (
+            <div className="ask-list">
+              {askBusy && <p className="thinking"><span className="dot live" /> {askBusy === "argument" ? "Making your argument stronger…" : "Finding a quick answer…"}</p>}
+              {askErr && <div className="error">{askErr}</div>}
+              {askLog.length === 0 && !askBusy && (
+                <div className="empty">
+                  {listening ? "Listening for context." : "Mic is off."} Type a question or your argument at the bottom.
+                  <br />❓ <b>Ask</b> gets a quick answer. 💪 <b>Stronger</b> sharpens your argument and checks it.
+                </div>
+              )}
+              {askLog[0] && <div className="ask-main">{askCard(askLog[0])}</div>}
+              {askLog.length > 1 && (
+                <details className="more earlier">
+                  <summary>Earlier answers ({askLog.length - 1})</summary>
+                  {askLog.slice(1).map((a) => <div key={a.id} className="ask-old">{askCard(a, true)}</div>)}
+                </details>
+              )}
+            </div>
+          )}
           {liveBusy && <p className="thinking"><span className="dot live" /> Getting fresh comebacks…</p>}
           {liveErr && <p className="error">{liveErr}</p>}
           {liveErr && /live hours|fair-use|paid plans/.test(liveErr) && me?.plan !== "premium" && upgradeBtn}
 
+          <PinnedStrip pins={pins} onRemove={(p) => setPins(pins.filter((x) => !samePin(x, p)))} onAdd={(text) => togglePin({ text, kind: "Mine" })} />
           {points.length > 0 && (
             <div className="points">
-              <div className="points-head"><span className="dot live" /> Your talking points</div>
+              <div className="points-head">
+                <span className="dot live" /> Your talking points
+                <button className="refresh" disabled={liveBusy} onClick={() => { lastSentRef.current = Date.now(); getComebacks(recentText(), true); }}>
+                  {liveBusy ? "…" : "↻ New"}
+                </button>
+              </div>
               <ol>
-                {points.map((pt, i) => <li key={i}><Rich text={pt} /></li>)}
+                {points.map((pt, i) => (
+                  <li key={pt}>
+                    <span className="pt-text"><Rich text={pt} /></span>
+                    <PinButton text={pt} kind="Talking point" compact />
+                    <Vote kind="point" text={pt.replace(/\*\*/g, "")} compact />
+                  </li>
+                ))}
               </ol>
             </div>
           )}
@@ -1307,7 +1547,7 @@ export default function Home() {
               )}
               {latest.items.map((c, i) => <CopyCard key={`${latest.id}-${i}`} kind={c.kind} text={c.text} best={i === 0} alt={i > 0} />)}
             </div>
-          ) : (
+          ) : !auto ? null : (
             <div className="empty">
               {listening
                 ? `Listening… Your first comebacks show up within ${every} seconds of them talking.`
@@ -1380,7 +1620,28 @@ export default function Home() {
       </div>
 
       <div className="dock">
+        {auto && askOpen && (askRes || askBusy || askErr) && (
+          <div className="ask-panel" role="dialog" aria-label="Answer">
+            <div className="ask-head">
+              <span className="ask-q">{askBusy ? "Looking it up…" : "Your answer"}</span>
+              <button className="x" onClick={() => { setAskOpen(false); setAskErr(""); }} title="Close">×</button>
+            </div>
+            {askErr && <div className="error">{askErr}</div>}
+            {askBusy && <div className="ask-loading"><span className="dot live" /> Finding a quick answer…</div>}
+            {!askBusy && askRes && askCard(askRes)}
+          </div>
+        )}
+        <form className="ask-bar" onSubmit={(e) => { e.preventDefault(); askNow("question"); }}>
+          <input value={ask} onChange={(e) => setAsk(e.target.value)} placeholder="Ask, or type your argument…" enterKeyHint="search" maxLength={600} />
+          <button className="btn small primary" disabled={!!askBusy || !ask.trim()}>{askBusy === "question" ? "…" : "❓ Ask"}</button>
+          <button type="button" className="btn small teal" disabled={!!askBusy || !ask.trim()} onClick={() => askNow("argument")} title="Make my argument stronger">
+            {askBusy === "argument" ? "…" : "💪 Stronger"}
+          </button>
+        </form>
         <div className="inner">
+          <button className="btn subject-btn" onClick={newSubjectNow} disabled={newSubjectWait === "find"}>
+            {newSubjectWait === "find" ? "🔄 Finding it…" : newSubjectWait === "wait" ? "👂 Listening for it…" : "🔄 New subject"}
+          </button>
           <button className="btn" disabled={liveBusy || (lines.length === 0 && !typed.trim())}
             onClick={() => { if (typed.trim()) { sendTyped(); setTyped(""); } else comebacksNow(); }}>
             ⚡ Comebacks now
@@ -1391,5 +1652,7 @@ export default function Home() {
         </div>
       </div>
     </div>
+    </PinProvider>
+    </FeedbackProvider>
   );
 }

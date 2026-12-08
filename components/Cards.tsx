@@ -1,6 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
+import { type FbKind, Vote, useFeedbackOn, useSendFeedback } from "@/components/Feedback";
+import { PinButton, usePin } from "@/components/Pins";
 
 export type Fact = { claim: string; verdict: string; key?: string; date?: string; why: string; sources: { title: string; url: string; age?: string }[] };
 
@@ -42,16 +44,21 @@ export async function copyText(text: string) {
 }
 
 /** A comeback card: tap anywhere on it to copy. */
-export function CopyCard({ kind, text, small, best, alt, forceCopied }: { kind?: string; text: string; small?: boolean; best?: boolean; alt?: boolean; forceCopied?: boolean }) {
+export function CopyCard({ kind, text, small, best, alt, forceCopied, fb = "comeback", label }: { kind?: string; text: string; small?: boolean; best?: boolean; alt?: boolean; forceCopied?: boolean; fb?: FbKind; label?: string }) {
   const [done, setDone] = useState(false);
   const copied = done || forceCopied;
+  const voting = useFeedbackOn();
+  const pinning = usePin(text) !== null;
+  const send = useSendFeedback();
   return (
+    <div className={`cb-wrap ${voting ? "has-vote" : ""} ${pinning ? "has-pin" : ""}`}>
     <button
       className={`cb ${copied ? "copied" : ""} ${small ? "small" : ""} ${best ? "best" : ""} ${alt ? "alt" : ""}`}
       onClick={async () => {
         await copyText(plain(text));
         setDone(true);
         setTimeout(() => setDone(false), 1500);
+        send({ kind: fb, vote: "copy", text: plain(text), label: label ?? kind });
       }}
     >
       <span className="tap">{copied ? "Copied ✓" : "Tap to copy"}</span>
@@ -59,6 +66,11 @@ export function CopyCard({ kind, text, small, best, alt, forceCopied }: { kind?:
       {kind && <div className="kind">{alt ? `Backup · ${kind}` : kind}</div>}
       <div className="text"><Rich text={text} /></div>
     </button>
+    <span className="card-actions">
+      <PinButton text={text} kind={label ?? kind} />
+      <Vote kind={fb} text={plain(text)} label={label ?? kind} />
+    </span>
+    </div>
   );
 }
 
@@ -80,7 +92,7 @@ export function FactResult({ fact }: { fact: Fact }) {
         </div>
       )}
       {fact.claim && <p className="hint" style={{ marginTop: 0 }}>Claim: {fact.claim}</p>}
-      <CopyCard text={fact.why} small />
+      <CopyCard text={fact.why} small fb="fact" label={fact.verdict} />
       {fact.sources.length > 0 && (
         <div className="sources">
           {fact.sources.map((s) => (
@@ -92,3 +104,31 @@ export function FactResult({ fact }: { fact: Fact }) {
   );
 }
 
+
+/** Tiny Markdown renderer for the prep sheet: headings, bullets, bold. */
+export function Sheet({ md }: { md: string }) {
+  const bold = (s: string) =>
+    s.split(/(\*\*[^*]+\*\*)/g).map((p, i) =>
+      p.startsWith("**") ? <strong key={i}>{p.slice(2, -2)}</strong> : <span key={i}>{p}</span>
+    );
+  const out: ReactNode[] = [];
+  let list: string[] = [];
+  const flush = () => {
+    if (list.length) out.push(<ul key={out.length}>{list.map((l, i) => <li key={i}>{bold(l)}</li>)}</ul>);
+    list = [];
+  };
+  for (const raw of md.split("\n")) {
+    const line = raw.trim();
+    if (/^#{1,4}\s/.test(line)) {
+      flush();
+      out.push(<h2 key={out.length}>{line.replace(/^#+\s*/, "")}</h2>);
+    } else if (/^([-*]|\d+\.)\s/.test(line)) {
+      list.push(line.replace(/^([-*]|\d+\.)\s*/, ""));
+    } else if (line) {
+      flush();
+      out.push(<p key={out.length}>{bold(line)}</p>);
+    }
+  }
+  flush();
+  return <div className="sheet">{out}</div>;
+}

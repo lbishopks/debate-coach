@@ -24,7 +24,7 @@ const Comebacks = z.object({
 });
 
 const SYSTEM = `You are a sharp debate coach whispering to a debater during a live debate (a livestream, call or in person).
-You get a rolling speech-to-text transcript of the last minute. It may contain transcription errors.
+You get a speech-to-text transcript of recent speech: everything said since your last answer, plus some context before it. It may contain transcription errors.
 Lines may be labeled: "ME:" is the debater you are helping, "OPPONENT 1:", "OPPONENT 2:" etc. are the other side, and "SPEAKER n:" means it's not known yet who is who. Unlabeled text may mix everyone.
 Focus on the most recent claim from an OPPONENT (never rebut the debater's own lines) and give exactly 3 comebacks the debater can say or paste right now.
 Rules:
@@ -38,16 +38,21 @@ Rules:
 - In each comeback, wrap the 1-3 most important words in **double asterisks** so they can be read at a glance.
 - points: 3 short talking points the debater can bring up next on the subject being argued right now, strongest first. Each under 9 words, with the key word in **bold**. Fresh angles, not repeats of the comebacks.
 - claim: the opponent's latest claim, under 12 words, plain words.
-- topic_now: a short name for the subject being argued right now. If it's still the given topic, repeat the given topic exactly.`;
+- topic_now: a short name for the subject being argued right now. Judge by the LAST few lines, not the whole transcript: if the last lines argue a different subject than the given topic, name the new subject, even if earlier lines were on the given topic. Only repeat the given topic exactly when the last lines are still on it.`;
+
+const NEW_SUBJECT = `The debater just tapped "New subject": the subject being argued has CHANGED. The given topic is the OLD subject; do not use it.
+Set topic_now to the new subject from this transcript (2-6 words). Give comebacks and talking points for the new subject only.
+If the debater's side on the new subject isn't clear, argue the side that fits their other views and the old side.`;
 
 export async function POST(req: Request) {
   const who = await allow("live");
   if (who instanceof NextResponse) return who;
   const body = await req.json().catch(() => ({}));
-  let transcript = clip(body.transcript, 3000);
+  let transcript = clip(body.transcript, 6000);
   const topic = clip(body.topic, 300);
   const side = clip(body.side, 300);
   const prefs = cleanPrefs(body.prefs);
+  const newSubject = body.newSubject === true;
   // "warmup": the debate just started or the topic changed; give talking points before anyone speaks.
   if (!transcript && body.warmup) transcript = "(The debate is just starting on this topic. No one has made a claim yet.)";
   if (!transcript) return NextResponse.json({ error: "Nothing heard yet." }, { status: 400 });
@@ -64,8 +69,8 @@ export async function POST(req: Request) {
     });
   }
 
-  const system = `${SYSTEM}\n\nThe debater's style preferences (these override the length and mix rules above):\n${comebackStyleText(prefs)}`;
-  const content = `Debate topic: ${topic || "(not given)"}\nMy side: ${side || "(not given)"}\n\nLatest transcript:\n"""${transcript}"""`;
+  const system = `${SYSTEM}${newSubject ? `\n\n${NEW_SUBJECT}` : ""}\n\nThe debater's style preferences (these override the length and mix rules above):\n${comebackStyleText(prefs)}`;
+  const content = `${newSubject ? "Old topic (no longer current)" : "Debate topic"}: ${topic || "(not given)"}\nMy side: ${side || "(not given)"}\n\nLatest transcript:\n"""${transcript}"""`;
   // Nothing new was said since the last ask (silence, or a repeat tap): reuse the last answer for free.
   const repeatKey = answerKey(`live:${who.uid}`, system, content);
   const repeat = await getAnswer<Record<string, unknown>>(repeatKey);
