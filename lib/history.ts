@@ -14,6 +14,17 @@ export type HistFact = {
   sources: { title: string; url: string }[];
 };
 
+/** A question the user asked (or an argument they had strengthened) during the debate. */
+export type HistAsk = {
+  t: number;
+  kind: "question" | "argument";
+  question: string;
+  answer: string;
+  points: string[];
+  date?: string;
+  sources: { title: string; url: string }[];
+};
+
 export type Debate = {
   id: string;
   kind?: DebateKind; // missing = "live" (saved before fact checks and prep were kept)
@@ -28,6 +39,7 @@ export type Debate = {
   prep?: string; // prep sheet text (kind "prep")
   notes?: string; // what the user typed for the prep sheet
   pins?: string[]; // arguments pinned during the debate
+  asks?: HistAsk[]; // questions and arguments typed during the debate
 };
 
 export const MAX_LINES = 1500;
@@ -95,7 +107,7 @@ function flush(keepalive = false) {
  * now=true when the session ends or the tab closes. Sessions with nothing in them are not saved.
  */
 export function saveDebate(d: Debate, now = false) {
-  if (!d.lines.length && !d.comebacks.length && !d.facts.length && !d.prep) return;
+  if (!d.lines.length && !d.comebacks.length && !d.facts.length && !d.prep && !d.asks?.length) return;
   pending.set(d.id, { ...d, lines: d.lines.slice(-MAX_LINES), comebacks: d.comebacks.slice(-MAX_BATCHES), facts: d.facts.slice(-MAX_FACTS) });
   if (now) flush(true);
   else if (!timer) timer = setTimeout(() => flush(), SAVE_EVERY_MS);
@@ -167,6 +179,15 @@ export function debateAsText(d: Debate) {
     if (name && l.speaker === prev) out[out.length - 1] += " " + l.text;
     else out.push(name ? `${name}: ${l.text}` : l.text);
     prev = l.speaker;
+  }
+  if (d.asks?.length) {
+    out.push("", "MY QUESTIONS AND ARGUMENTS");
+    for (const a of d.asks) {
+      out.push(a.kind === "argument" ? `My argument: ${a.question}` : `Q: ${a.question}`);
+      out.push(`  ${a.answer.replace(/\*\*/g, "")}${a.date ? ` (${a.date})` : ""}`);
+      for (const p of a.points) out.push(`  - ${p.replace(/\*\*/g, "")}`);
+      for (const s of a.sources) out.push(`  ${s.title} ${s.url}`);
+    }
   }
   if (d.comebacks.length) {
     out.push("", "COMEBACKS");

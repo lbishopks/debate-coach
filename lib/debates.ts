@@ -72,8 +72,23 @@ export function cleanDebate(raw: unknown): Debate | null {
     prep: clip(r.prep, 20000) || undefined,
     notes: clip(r.notes, 2000) || undefined,
     pins: arr(r.pins).slice(0, 30).map((p) => clip(p, 600)).filter(Boolean),
+    asks: arr(r.asks).slice(-100).map((x) => {
+      const a = obj(x);
+      return {
+        t: num(a.t),
+        kind: a.kind === "argument" ? ("argument" as const) : ("question" as const),
+        question: clip(a.question, 600),
+        answer: clip(a.answer, 1200),
+        points: arr(a.points).slice(0, 4).map((p) => clip(p, 300)),
+        date: clip(a.date, 60) || undefined,
+        sources: arr(a.sources).slice(0, 4).map((y) => {
+          const s = obj(y);
+          return { title: clip(s.title, 200), url: /^https?:\/\//.test(String(s.url)) ? clip(s.url, 500) : "" };
+        }),
+      };
+    }),
   };
-  if (!d.lines.length && !d.comebacks.length && !d.facts.length && !d.prep) return null;
+  if (!d.lines.length && !d.comebacks.length && !d.facts.length && !d.prep && !d.asks?.length) return null;
   return d;
 }
 
@@ -132,6 +147,7 @@ function haystack(d: Debate) {
     d.notes ?? "",
     d.prep ?? "",
     ...(d.pins ?? []),
+    ...(d.asks ?? []).flatMap((a) => [a.question, a.answer, ...a.points]),
   ]
     .join("\n")
     .replace(/\*\*/g, "")
@@ -140,7 +156,7 @@ function haystack(d: Debate) {
 
 /** The words around the first match, preferring the transcript. */
 function snippet(d: Debate, word: string) {
-  const texts = [...d.lines.map((l) => l.text), ...d.facts.map((f) => f.claim), d.prep ?? "", ...d.comebacks.flatMap((b) => b.items.map((c) => c.text))];
+  const texts = [...d.lines.map((l) => l.text), ...(d.asks ?? []).flatMap((a) => [a.question, a.answer]), ...d.facts.map((f) => f.claim), d.prep ?? "", ...d.comebacks.flatMap((b) => b.items.map((c) => c.text))];
   for (const t of texts) {
     const clean = t.replace(/[#*]+/g, "").replace(/\n\s*[-•]\s*/g, " ");
     const i = clean.toLowerCase().indexOf(word);

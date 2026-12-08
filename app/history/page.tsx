@@ -139,6 +139,23 @@ export default function HistoryPage() {
           </div>
         )}
 
+        {open.asks && open.asks.length > 0 && (
+          <div className="card">
+            <h2>Your questions and arguments ({open.asks.length})</h2>
+            {open.asks.map((a, i) => (
+              <div key={i} className="hist-fact">
+                <p className="hint" style={{ margin: "0 0 4px" }}>{a.kind === "argument" ? "💪 You argued: " : "❓ You asked: "}<b>{a.question}</b></p>
+                <CopyCard kind={a.date || (a.kind === "argument" ? "Stronger" : "Answer")} text={[a.answer, ...a.points.map((p) => "• " + p)].join("\n")} small />
+                {a.sources.length > 0 && (
+                  <p className="hint" style={{ margin: "4px 0 0" }}>
+                    {a.sources.map((s, j) => <a key={j} href={s.url} target="_blank" rel="noreferrer" style={{ marginRight: 8 }}>{s.title}</a>)}
+                  </p>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+
         {open.pins && open.pins.length > 0 && (
           <div className="card">
             <h2>Pinned ({open.pins.length})</h2>
