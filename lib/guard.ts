@@ -3,7 +3,9 @@ import { auth } from "@clerk/nextjs/server";
 import { NextResponse } from "next/server";
 import { getPlan } from "@/lib/billing";
 import { COMEBACKS_PER_MINUTE, PLANS, type Meter, type Plan } from "@/lib/plans";
-import { consume, getUsage, rateLimit } from "@/lib/store";
+import { addCost, chargeLive, consume, getUsage, rateLimit } from "@/lib/store";
+
+const DEEPGRAM_PER_MIN = 0.0048; // dollars, Deepgram nova-3 streaming
 
 export type Who = { uid: string; plan: Plan };
 
@@ -33,7 +35,7 @@ const WHAT: Record<Meter, string> = { live: "live help", fact: "fact checks", pr
 
 /**
  * For fact checks and prep: uses one from this month's allowance.
- * For live comebacks: checks live time is left (live time itself is used by /api/live/tick).
+ * For live help: charges the live minutes used since the last live request (see chargeLive).
  */
 export async function allow(m: Meter): Promise<Who | NextResponse> {
   const who = await whoIs();
@@ -49,10 +51,13 @@ export async function allow(m: Meter): Promise<Who | NextResponse> {
       return deny("You've reached this month's fair-use limit. It resets on the 1st.", 402, { upgrade: plan.id !== "premium" });
     }
     if (m === "live") {
-      if (usage.live >= limit) return deny("You've used all your live hours this month.", 402, { upgrade: plan.id !== "premium" });
-      if (!(await rateLimit(`cb:${uid}`, COMEBACKS_PER_MINUTE, 60))) {
+      if (!(await rateLimit(`live:${uid}`, COMEBACKS_PER_MINUTE, 60))) {
         return deny("Slow down a little. Try again in a few seconds.", 429);
       }
+      const minutes = await chargeLive(uid, limit);
+      if (minutes === null) return deny("You've used all your live hours this month.", 402, { upgrade: plan.id !== "premium" });
+      // Count listening cost for every live minute when speaker-aware listening is switched on.
+      if (minutes && process.env.DEEPGRAM_API_KEY) await addCost(uid, minutes * DEEPGRAM_PER_MIN);
       return who;
     }
     if ((await consume(uid, m, limit)) === null) {

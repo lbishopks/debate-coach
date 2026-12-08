@@ -47,6 +47,37 @@ export async function consume(uid: string, m: Meter, limit: number, n = 1): Prom
   return v;
 }
 
+const GAP_MS = 150_000; // a pause longer than this starts a new live session
+
+/**
+ * Charges live time on the server, from the time between live requests (comebacks, listening
+ * tokens and the once-a-minute keepalive). Any live request after a pause costs at least a minute.
+ * Returns the minutes charged now, or null if that would go over the limit.
+ */
+export async function chargeLive(uid: string, limit: number): Promise<number | null> {
+  const r = redis();
+  const key = `live:last:${uid}`;
+  const now = Date.now();
+  const last = Number((await r.get<number>(key)) ?? 0);
+  let minutes: number;
+  let next: number;
+  if (last && now - last < GAP_MS) {
+    minutes = Math.floor((now - last) / 60_000);
+    if (minutes === 0) {
+      // Still inside a paid minute; only check there is time left.
+      const used = Number((await r.get<number>(useKey(uid, "live"))) ?? 0);
+      return used <= limit ? 0 : null;
+    }
+    next = last + minutes * 60_000;
+  } else {
+    minutes = 1;
+    next = now;
+  }
+  if ((await consume(uid, "live", limit, minutes)) === null) return null;
+  await r.set(key, next, { ex: 3600 });
+  return minutes;
+}
+
 export async function refund(uid: string, m: Meter, n = 1) {
   await redis().decrby(useKey(uid, m), n);
 }

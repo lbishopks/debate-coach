@@ -8,7 +8,7 @@ export async function POST() {
   const who = await allow("live");
   if (who instanceof NextResponse) return who;
   // A token is only needed to (re)connect, so a handful per hour is plenty.
-  if (!(await rateLimit(`stt:${who.uid}`, 40, 3600))) {
+  if (!(await rateLimit(`stt:${who.uid}`, 15, 3600))) {
     return NextResponse.json({ available: false, error: "Too many reconnects. Wait a minute." }, { status: 429 });
   }
   const key = process.env.DEEPGRAM_API_KEY;
