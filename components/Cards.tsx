@@ -1,0 +1,94 @@
+"use client";
+
+import { useState } from "react";
+
+export type Fact = { claim: string; verdict: string; key?: string; date?: string; why: string; sources: { title: string; url: string; age?: string }[] };
+
+/** Renders **bold** key words. */
+export function Rich({ text }: { text: string }) {
+  return (
+    <>
+      {text.split(/(\*\*[^*]+\*\*)/g).map((p, i) =>
+        p.startsWith("**") && p.endsWith("**") ? <strong key={i}>{p.slice(2, -2)}</strong> : <span key={i}>{p}</span>
+      )}
+    </>
+  );
+}
+export const plain = (t: string) => t.replace(/\*\*/g, "");
+
+/** "3 hours ago", "2 days ago", or the date. */
+export function ago(s?: string) {
+  if (!s) return "";
+  const t = Date.parse(s);
+  if (Number.isNaN(t)) return s;
+  const h = (Date.now() - t) / 3.6e6;
+  if (h < 1) return "just now";
+  if (h < 24) return `${Math.round(h)}h ago`;
+  if (h < 24 * 30) return `${Math.round(h / 24)}d ago`;
+  return new Date(t).toLocaleDateString(undefined, { month: "short", year: "numeric" });
+}
+
+export async function copyText(text: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand("copy");
+    ta.remove();
+  }
+}
+
+/** A comeback card: tap anywhere on it to copy. */
+export function CopyCard({ kind, text, small, best, alt, forceCopied }: { kind?: string; text: string; small?: boolean; best?: boolean; alt?: boolean; forceCopied?: boolean }) {
+  const [done, setDone] = useState(false);
+  const copied = done || forceCopied;
+  return (
+    <button
+      className={`cb ${copied ? "copied" : ""} ${small ? "small" : ""} ${best ? "best" : ""} ${alt ? "alt" : ""}`}
+      onClick={async () => {
+        await copyText(plain(text));
+        setDone(true);
+        setTimeout(() => setDone(false), 1500);
+      }}
+    >
+      <span className="tap">{copied ? "Copied ✓" : "Tap to copy"}</span>
+      {best && <span className="best-badge">★ BEST</span>}
+      {kind && <div className="kind">{alt ? `Backup · ${kind}` : kind}</div>}
+      <div className="text"><Rich text={text} /></div>
+    </button>
+  );
+}
+
+export function verdictClass(v: string) {
+  if (v.startsWith("TRUE") || v.startsWith("MOSTLY TRUE")) return "v-good";
+  if (v.startsWith("FALSE") || v.startsWith("MOSTLY FALSE")) return "v-bad";
+  if (v.startsWith("MISLEADING")) return "v-warn";
+  return "v-none";
+}
+
+export function FactResult({ fact }: { fact: Fact }) {
+  return (
+    <>
+      <div className={`verdict ${verdictClass(fact.verdict)}`}>{fact.verdict || "RESULT"}</div>
+      {fact.key && (
+        <div className="fact-key">
+          {fact.key}
+          {fact.date && <span>{fact.date}</span>}
+        </div>
+      )}
+      {fact.claim && <p className="hint" style={{ marginTop: 0 }}>Claim: {fact.claim}</p>}
+      <CopyCard text={fact.why} small />
+      {fact.sources.length > 0 && (
+        <div className="sources">
+          {fact.sources.map((s) => (
+            <a key={s.url} href={s.url} target="_blank" rel="noreferrer">↗ {s.title}{s.age ? <span className="age"> · {ago(s.age)}</span> : null}</a>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
