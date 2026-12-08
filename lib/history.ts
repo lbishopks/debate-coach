@@ -14,6 +14,17 @@ export type HistFact = {
   sources: { title: string; url: string }[];
 };
 
+/** A question the user asked (or an argument they had strengthened) during the debate. */
+export type HistAsk = {
+  t: number;
+  kind: "question" | "argument";
+  question: string;
+  answer: string;
+  points: string[];
+  date?: string;
+  sources: { title: string; url: string }[];
+};
+
 export type Debate = {
   id: string;
   startedAt: number;
@@ -24,6 +35,7 @@ export type Debate = {
   lines: HistLine[];
   comebacks: HistBatch[];
   facts: HistFact[];
+  asks?: HistAsk[];
 };
 
 const KEY = "dc.history";
@@ -66,7 +78,7 @@ export function getDebate(id: string): Debate | null {
 
 /** Saves (or updates) a debate. Debates with nothing in them are not saved. */
 export function saveDebate(d: Debate) {
-  if (!d.lines.length && !d.comebacks.length && !d.facts.length) return;
+  if (!d.lines.length && !d.comebacks.length && !d.facts.length && !d.asks?.length) return;
   const trimmed: Debate = { ...d, lines: d.lines.slice(-MAX_LINES) };
   const others = readAll().filter((x) => x.id !== d.id);
   writeAll([trimmed, ...others].sort((a, b) => b.startedAt - a.startedAt));
@@ -100,6 +112,15 @@ export function debateAsText(d: Debate) {
     if (name && l.speaker === prev) out[out.length - 1] += " " + l.text;
     else out.push(name ? `${name}: ${l.text}` : l.text);
     prev = l.speaker;
+  }
+  if (d.asks?.length) {
+    out.push("", "MY QUESTIONS AND ARGUMENTS");
+    for (const a of d.asks) {
+      out.push(a.kind === "argument" ? `My argument: ${a.question}` : `Q: ${a.question}`);
+      out.push(`  ${a.answer.replace(/\*\*/g, "")}${a.date ? ` (${a.date})` : ""}`);
+      for (const p of a.points) out.push(`  - ${p.replace(/\*\*/g, "")}`);
+      for (const s of a.sources) out.push(`  ${s.title} ${s.url}`);
+    }
   }
   if (d.comebacks.length) {
     out.push("", "COMEBACKS");

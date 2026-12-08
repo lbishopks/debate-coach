@@ -594,6 +594,12 @@ export default function Home() {
       const data = await api<AskAnswer>("/api/ask", { question: q, kind, topic, side, prefs, heard: recentText(60_000) });
       setDemo(Boolean(data.demo));
       setAskLog((l) => [{ ...data, kind, question: q, id: Date.now() }, ...l].slice(0, 20));
+      // Saved with this debate, so it shows up in history (and search).
+      const d = debateRef.current;
+      if (d) {
+        (d.asks ??= []).push({ t: Date.now(), kind, question: q, answer: data.answer, points: data.points, date: data.date || undefined, sources: data.sources.map(({ title, url }) => ({ title, url })) });
+        saveHistory();
+      }
       setAsk("");
     } catch (e) {
       setAskErr((e as Error).message);
@@ -1425,7 +1431,7 @@ export default function Home() {
           </div>
         )}
         <form className="ask-bar" onSubmit={(e) => { e.preventDefault(); askNow("question"); }}>
-          <input value={ask} onChange={(e) => setAsk(e.target.value)} placeholder="Ask anything, or type your argument…" enterKeyHint="search" maxLength={600} />
+          <input value={ask} onChange={(e) => setAsk(e.target.value)} placeholder="Ask, or type your argument…" enterKeyHint="search" maxLength={600} />
           <button className="btn small primary" disabled={!!askBusy || !ask.trim()}>{askBusy === "question" ? "…" : "❓ Ask"}</button>
           <button type="button" className="btn small teal" disabled={!!askBusy || !ask.trim()} onClick={() => askNow("argument")} title="Make my argument stronger">
             {askBusy === "argument" ? "…" : "💪 Stronger"}

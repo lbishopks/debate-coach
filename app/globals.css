@@ -251,3 +251,4 @@ a.btn { color: inherit; text-decoration: none; } a.btn.primary { color: #fff; }
 .ask-body li.watch { color: #ffcf7a; list-style: "⚠ "; }
 .ask-bar .btn.teal { flex: none; padding: 10px 12px; }
 @media (max-width: 520px) { .ask-bar .btn { padding: 10px 9px; font-size: 13px; } }
+.hist-fact .cb .text { white-space: pre-line; }

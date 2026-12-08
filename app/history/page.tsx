@@ -63,6 +63,23 @@ export default function HistoryPage() {
           }}>🗑 Delete</button>
         </div>
 
+        {open.asks && open.asks.length > 0 && (
+          <div className="card">
+            <h2>Your questions and arguments ({open.asks.length})</h2>
+            {open.asks.map((a, i) => (
+              <div key={i} className="hist-fact">
+                <p className="hint" style={{ margin: "0 0 4px" }}>{a.kind === "argument" ? "💪 You argued: " : "❓ You asked: "}<b>{a.question}</b></p>
+                <CopyCard kind={a.date || (a.kind === "argument" ? "Stronger" : "Answer")} text={[a.answer, ...a.points.map((p) => "• " + p)].join("\n")} small />
+                {a.sources.length > 0 && (
+                  <p className="hint" style={{ margin: "4px 0 0" }}>
+                    {a.sources.map((s, j) => <a key={j} href={s.url} target="_blank" rel="noreferrer" style={{ marginRight: 8 }}>{s.title}</a>)}
+                  </p>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+
         {open.facts.length > 0 && (
           <div className="card">
             <h2>Fact checks ({open.facts.length})</h2>
@@ -122,7 +139,7 @@ export default function HistoryPage() {
         list.map((d) => (
           <a key={d.id} className="hist-item" href={`#${d.id}`}>
             <b>{d.topic || "Debate"}</b>
-            <span>{when(d.startedAt)} · {minutes(d)} · {count(d)} comebacks{d.facts.length ? ` · ${d.facts.length} fact check${d.facts.length > 1 ? "s" : ""}` : ""}</span>
+            <span>{when(d.startedAt)} · {minutes(d)} · {count(d)} comebacks{d.asks?.length ? ` · ${d.asks.length} asked` : ""}{d.facts.length ? ` · ${d.facts.length} fact check${d.facts.length > 1 ? "s" : ""}` : ""}</span>
           </a>
         ))
       )}
