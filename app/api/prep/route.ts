@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { beliefsText, cleanPrefs } from "@/lib/prefs";
 import { SMART_MODEL, clip, costOf, errorResponse, getClient, isDemo } from "@/lib/server";
 import { allow } from "@/lib/guard";
 import { addCost, refund } from "@/lib/store";
@@ -22,6 +23,7 @@ export async function POST(req: Request) {
   const topic = clip(body.topic, 500);
   const side = clip(body.side, 500);
   const notes = clip(body.notes, 4000);
+  const prefs = cleanPrefs(body.prefs);
   if (!topic) return NextResponse.json({ error: "Add a topic first." }, { status: 400 });
   const who = await allow("prep");
   if (who instanceof NextResponse) return who;
@@ -40,7 +42,7 @@ export async function POST(req: Request) {
       betas: ["server-side-fallback-2026-07-01"],
       fallbacks: "default",
       output_config: { effort: "medium" },
-      system: `${SYSTEM}\nToday is ${new Date().toDateString()}. Use the most recent facts you know, put the year in brackets after each number or fact (e.g. "[2025]"), and say "check for newer data" if it may be outdated.`,
+      system: `${SYSTEM}\nToday is ${new Date().toDateString()}. Use the most recent facts you know, put the year in brackets after each number or fact (e.g. "[2025]"), and say "check for newer data" if it may be outdated.${prefs.beliefs ? `\n${beliefsText(prefs)}` : ""}`,
       messages: [
         {
           role: "user",
