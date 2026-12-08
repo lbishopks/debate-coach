@@ -253,6 +253,42 @@ export default function Home() {
     (back === "done" ? api("/api/billing/sync").catch(() => {}) : Promise.resolve()).then(refreshMe);
   }, [isSignedIn, refreshMe]);
 
+  // ----- Bookmarked subjects (saved to the account; kept in this browser too for instant start) -----
+  type Star = { topic: string; side: string };
+  const [starsRaw, setStarsRaw] = useSaved("dc.stars", "[]");
+  const stars: Star[] = (() => {
+    try {
+      const v = JSON.parse(starsRaw);
+      return Array.isArray(v) ? v : [];
+    } catch {
+      return [];
+    }
+  })();
+  useEffect(() => {
+    if (!isSignedIn) return;
+    fetch("/api/bookmarks")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d && Array.isArray(d.items)) setStarsRaw(JSON.stringify(d.items));
+      })
+      .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isSignedIn]);
+  const isStarred = (t: string) => stars.some((s) => s.topic.trim().toLowerCase() === t.trim().toLowerCase());
+  const toggleStar = (t: string, sd: string) => {
+    t = t.trim();
+    if (!t) return;
+    const next = isStarred(t) ? stars.filter((s) => s.topic.trim().toLowerCase() !== t.toLowerCase()) : [{ topic: t, side: sd.trim() }, ...stars].slice(0, 30);
+    setStarsRaw(JSON.stringify(next));
+    fetch("/api/bookmarks", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ items: next }) }).catch(() => {});
+  };
+  const starBtn = (t: string, sd: string) =>
+    t.trim() ? (
+      <button type="button" className={`star-btn ${isStarred(t) ? "on" : ""}`} onClick={() => toggleStar(t, sd)} title={isStarred(t) ? "Remove bookmark" : "Bookmark this subject"} aria-pressed={isStarred(t)}>
+        {isStarred(t) ? "★" : "☆"}
+      </button>
+    ) : null;
+
   const openBilling = async (plan?: string) => {
     setBillingBusy(plan || "portal");
     setPlanNote("");
@@ -1008,12 +1044,19 @@ export default function Home() {
         <div className="card stack">
           <div>
             <label>Topic</label>
-            <input value={topic} onChange={(e) => setTopic(e.target.value)} placeholder="Type any topic, or pick one below" />
+            <div className="topic-input">
+              <input value={topic} onChange={(e) => setTopic(e.target.value)} placeholder="Type any topic, or pick one below" />
+              {starBtn(topic, side)}
+            </div>
             <div className="chips">
-              {SUGGESTED.map((t) => (
+              {stars.map((st) => (
+                <button key={"★" + st.topic} className={`chip starred ${topic === st.topic ? "on" : ""}`} onClick={() => { setTopic(st.topic); if (st.side) setSide(st.side); }}>★ {st.topic}</button>
+              ))}
+              {SUGGESTED.filter((t) => !isStarred(t)).map((t) => (
                 <button key={t} className={`chip ${topic === t ? "on" : ""}`} onClick={() => setTopic(t)}>{t}</button>
               ))}
             </div>
+            {stars.length === 0 && topic.trim() && <p className="hint" style={{ margin: "6px 0 0" }}>Tap ☆ to bookmark this subject for one-tap access.</p>}
           </div>
           <div>
             <label>Your side</label>
@@ -1195,6 +1238,7 @@ export default function Home() {
             {side ? `You: ${side} · ` : ""}✎ change topic{me && me.limits.live > 0 ? ` · ${hours(Math.max(0, liveLeft))} left` : ""}
           </span>
         </button>
+        {starBtn(topic, side)}
         {supported && (
           <button
             className={`listen-btn ${listening ? "on" : ""}`}
@@ -1228,8 +1272,13 @@ export default function Home() {
             <button type="button" className="x" onClick={() => setQuickTopic(null)}>×</button>
           </form>
         )}
+        {stars
+          .filter((st) => norm(st.topic) !== norm(topic))
+          .map((st) => (
+            <button key={"★" + st.topic} className="chip starred" onClick={() => switchTopic(st.topic, st.side || undefined)}>★ {st.topic}</button>
+          ))}
         {[...recent.map((r) => r.topic), ...SUGGESTED]
-          .filter((t, i, a) => norm(t) !== norm(topic) && a.findIndex((x) => norm(x) === norm(t)) === i)
+          .filter((t, i, a) => norm(t) !== norm(topic) && !isStarred(t) && a.findIndex((x) => norm(x) === norm(t)) === i)
           .map((t) => (
             <button key={t} className="chip" onClick={() => switchTopic(t)}>{t}</button>
           ))}
