@@ -108,3 +108,55 @@ export async function portalConfig(): Promise<string> {
   });
   return cfg.id;
 }
+
+const endsKey = (uid: string) => `plan:ends:${uid}`;
+
+/** When a cancelled paid plan stops (ms since epoch), or null if it isn't ending. */
+export async function planEndsAt(uid: string): Promise<number | null> {
+  return (await redis().get<number>(endsKey(uid))) ?? null;
+}
+
+/** The user's live Debate Coach subscription and its plan item, if any. */
+async function currentSub(uid: string) {
+  const customer = await getCustomerId(uid);
+  if (!customer) return null;
+  const subs = await stripe().subscriptions.list({ customer, status: "all", limit: 20 });
+  for (const s of subs.data) {
+    if (!["active", "trialing", "past_due"].includes(s.status)) continue;
+    const item = s.items.data.find((i) => PAID.some((p) => i.price.lookup_key === lookupKey(p)));
+    if (item) return { sub: s, item };
+  }
+  return null;
+}
+
+/**
+ * Switches a paying user's plan right inside the app.
+ * Paid -> other paid: changes the price now; Stripe bills or credits the difference.
+ * Paid -> free: cancels at the end of the period they already paid for.
+ * Picking their current plan again undoes a pending cancel.
+ */
+export async function changePlan(uid: string, to: PlanId) {
+  const found = await currentSub(uid);
+  if (!found) throw new Error("NO_SUBSCRIPTION");
+  const { sub, item } = found;
+  const s = stripe();
+  const r = redis();
+  if (to === "free") {
+    const updated = await s.subscriptions.update(sub.id, { cancel_at_period_end: true });
+    const end = (updated.cancel_at ?? item.current_period_end) * 1000;
+    await r.set(endsKey(uid), end);
+  } else {
+    const price = await priceFor(to);
+    if (item.price.id === price) {
+      await s.subscriptions.update(sub.id, { cancel_at_period_end: false });
+    } else {
+      await s.subscriptions.update(sub.id, {
+        cancel_at_period_end: false,
+        items: [{ id: item.id, price }],
+        proration_behavior: "always_invoice",
+      });
+    }
+    await r.del(endsKey(uid));
+  }
+  return getPlan(uid, true);
+}
