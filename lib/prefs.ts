@@ -1,0 +1,68 @@
+// "My debate style": how the user wants their comebacks to sound.
+// Used in the browser (settings screen) and on the server (turned into prompt text).
+
+export const TONES = ["Calm", "Sharp", "Funny", "Savage"] as const;
+export const LENGTHS = ["Short", "Medium"] as const;
+export const STYLES = ["Mix", "Logic", "Evidence", "Questions"] as const;
+export const LANGUAGES = ["English", "Spanish", "Portuguese", "French", "Arabic", "Hindi", "German"] as const;
+
+export type Prefs = {
+  tone: (typeof TONES)[number];
+  length: (typeof LENGTHS)[number];
+  style: (typeof STYLES)[number];
+  language: string;
+  avoid: string;
+};
+
+export const DEFAULT_PREFS: Prefs = { tone: "Sharp", length: "Short", style: "Mix", language: "English", avoid: "" };
+
+export const TONE_HELP: Record<Prefs["tone"], string> = {
+  Calm: "cool and respectful",
+  Sharp: "confident and direct",
+  Funny: "witty, with a joke or jab",
+  Savage: "blunt and cutting",
+};
+export const STYLE_HELP: Record<Prefs["style"], string> = {
+  Mix: "a counter, a question and a fact",
+  Logic: "point out flaws in their reasoning",
+  Evidence: "lead with facts and examples",
+  Questions: "put them on the spot",
+};
+
+const pick = <T extends readonly string[]>(list: T, v: unknown, d: T[number]): T[number] =>
+  typeof v === "string" && (list as readonly string[]).includes(v) ? v : d;
+
+/** Cleans whatever the browser sent. Never trust it as-is. */
+export function cleanPrefs(raw: unknown): Prefs {
+  const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  return {
+    tone: pick(TONES, r.tone, DEFAULT_PREFS.tone),
+    length: pick(LENGTHS, r.length, DEFAULT_PREFS.length),
+    style: pick(STYLES, r.style, DEFAULT_PREFS.style),
+    language: pick(LANGUAGES, r.language, "English"),
+    avoid: typeof r.avoid === "string" ? r.avoid.replace(/[\r\n]+/g, " ").slice(0, 200).trim() : "",
+  };
+}
+
+/** Extra instructions for the comebacks prompt. */
+export function comebackStyleText(p: Prefs) {
+  const lines = [
+    `Tone: ${p.tone} (${TONE_HELP[p.tone]}). ${p.tone === "Savage" ? "Cutting is fine, but still attack the argument, never the person's identity, religion or race." : ""}`,
+    p.length === "Short" ? "Length: very short, one punchy sentence, under 20 words each." : "Length: 1-2 sentences, under 35 words each.",
+    p.style === "Mix"
+      ? "Mix: one direct counter, one pointed question, one fact/example/reframe."
+      : `Focus: all 3 comebacks should ${STYLE_HELP[p.style]} (vary the angle).`,
+    p.language !== "English" ? `Write the comebacks in ${p.language}, even if the transcript is in another language.` : "",
+    p.avoid ? `The debater asked you to avoid: "${p.avoid}". Respect that.` : "",
+  ];
+  return lines.filter(Boolean).join("\n");
+}
+
+/** Extra instructions for the fact check prompt (only language and tone of the WHY line). */
+export function factStyleText(p: Prefs) {
+  const out: string[] = [];
+  if (p.language !== "English") out.push(`Write the WHY line in ${p.language}. Keep the labels CLAIM/VERDICT/WHY and the verdict words in English.`);
+  if (p.tone === "Calm") out.push("Phrase the WHY line calmly and politely.");
+  if (p.tone === "Funny" || p.tone === "Savage") out.push("The WHY line can have some bite, but stay accurate.");
+  return out.join("\n");
+}

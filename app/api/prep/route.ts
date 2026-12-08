@@ -15,7 +15,7 @@ Write a short, scannable prep sheet in Markdown with these sections:
 ## Trap questions to ask them
 (3 questions)
 ## Facts to double-check before going live
-Keep every line short enough to read at a glance on a phone. Be honest: do not invent statistics; when unsure, say "check this". Attack arguments, not people or groups.`;
+Keep every line short enough to read at a glance on a phone. Bold (**like this**) the 1-3 key words in each line. Be honest: do not invent statistics; when unsure, say "check this". Attack arguments, not people or groups.`;
 
 export async function POST(req: Request) {
   const body = await req.json().catch(() => ({}));
@@ -40,7 +40,7 @@ export async function POST(req: Request) {
       betas: ["server-side-fallback-2026-07-01"],
       fallbacks: "default",
       output_config: { effort: "medium" },
-      system: SYSTEM,
+      system: `${SYSTEM}\nToday is ${new Date().toDateString()}. Use the most recent facts you know, put the year in brackets after each number or fact (e.g. "[2025]"), and say "check for newer data" if it may be outdated.`,
       messages: [
         {
           role: "user",
