@@ -9,12 +9,13 @@ import { BigAnswer, CHANNEL, type BigState, liveParse } from "@/components/BigAn
 import { type Pin, PinButton, PinProvider, PinnedStrip } from "@/components/Pins";
 import { DeepgramListener, type Segment } from "@/lib/deepgram";
 import { BELIEFS_MAX, DEFAULT_PREFS, LANGUAGES, LENGTHS, STYLES, STYLE_HELP, TONES, TONE_HELP, type Prefs, cleanPrefs } from "@/lib/prefs";
-import { type Debate, newDebateId, saveDebate } from "@/lib/history";
+import { type Debate, type DebateSummary, listDebates, newDebateId, saveDebate } from "@/lib/history";
 
 type Comeback = { kind: string; text: string };
 type Fallacy = { name: string; counter: string };
 type Contradiction = { then: string; now: string; callout: string };
 type Coach = { kill_shot?: string; fallacy?: Fallacy | null; contradiction?: Contradiction | null; gotchas?: string[]; winning?: number; push?: string };
+type Panel = "" | "topic" | "points" | "pins" | "playbook" | "prep" | "settings";
 type PlayItem = { they_say: string; answer: string; keys: string[] };
 type Batch = { id: number; items: Comeback[]; claim?: string } & Coach;
 type Line = { t: number; text: string; speaker?: number };
@@ -486,8 +487,11 @@ export default function Home() {
     }
   };
 
+  // Bumped on every stop, so a start still waiting on the network knows it was cancelled.
+  const startGenRef = useRef(0);
   const startListening = async () => {
     if (wantRef.current) return;
+    const gen = startGenRef.current;
     const fetchToken = async (): Promise<string | null> => {
       try {
         const r = await fetch("/api/stt-token", { method: "POST" });
@@ -509,6 +513,11 @@ export default function Home() {
         audioCtx?.close().catch(() => {});
       }
     }
+    if (gen !== startGenRef.current) {
+      // Stopped (e.g. the mic button was let go) while we were getting ready.
+      audioCtx?.close().catch(() => {});
+      return;
+    }
     if (dgAvailable && firstToken) {
       wantRef.current = true;
       lastSentRef.current = Date.now();
@@ -529,6 +538,7 @@ export default function Home() {
       dgRef.current = dg;
       try {
         await dg.start(audioCtx!);
+        if (gen !== startGenRef.current) return void dg.stop();
         setListening(true);
         keepAwake();
       } catch {
@@ -583,6 +593,7 @@ export default function Home() {
   };
 
   const stopListening = () => {
+    startGenRef.current++;
     wantRef.current = false;
     recRef.current?.stop();
     recRef.current = null;
@@ -614,8 +625,10 @@ export default function Home() {
     if (me && me.limits.live <= 0) return showPlans("Live comebacks are on Mid and Premium. Pick a plan to go live.");
     if (me && liveLeft <= 0) return showPlans("You've used all your live hours this month. They reset on the 1st.");
     startHistory();
+    setFact(null); // an old fact check must not show up in the new debate's chat
     setScreen("live");
-    if (supported) startListening();
+    // Auto mode listens all the time; in Ask mode the user holds the mic button while they talk.
+    if (supported && auto) startListening();
     window.scrollTo({ top: 0 });
   };
 
@@ -648,6 +661,13 @@ export default function Home() {
     if (debateRef.current) scoreDebate(debateRef.current);
     debateRef.current = null;
     setScreen("setup");
+    setYouLog([]);
+    setFactLog([]);
+    setAskLog([]);
+    setBatches([]);
+    setPanel("");
+    setMicLock(false);
+    setFact(null);
   };
 
   // Typed words count as something the opponent said: shown in the transcript and saved in history.
@@ -752,12 +772,39 @@ export default function Home() {
   const [askOpen, setAskOpen] = useState(false); // the pop-up (Auto mode)
   const [askErr, setAskErr] = useState("");
   const [askCopied, setAskCopied] = useState(0);
-  const askRes = askLog[0] ?? null;
+  // Chat layout state (live screen)
+  const [youLog, setYouLog] = useState<{ t: number; text: string; kind: AskKind }[]>([]);
+  const [factLog, setFactLog] = useState<{ t: number; fact: Fact }[]>([]);
+  const [panel, setPanel] = useState<Panel>("");
+  const [drawer, setDrawer] = useState(false);
+  const [drawerQ, setDrawerQ] = useState("");
+  const [drawerList, setDrawerList] = useState<DebateSummary[] | null>(null);
+  const [killCopied, setKillCopied] = useState(0);
+  const [micLock, setMicLock] = useState(false);
+  const micDownAt = useRef(0);
+  const micTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const chatRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (fact && screen === "live") setFactLog((l) => (l.some((x) => x.fact === fact) ? l : [...l, { t: Date.now(), fact }]));
+  }, [fact, screen]);
+  useEffect(() => {
+    if (!drawer) return;
+    setDrawerList(null);
+    const id = setTimeout(() => {
+      listDebates(drawerQ).then((r) => setDrawerList(r.items)).catch(() => setDrawerList([]));
+    }, 250);
+    return () => clearTimeout(id);
+  }, [drawer, drawerQ]);
   // ----- Big answer window: large, instant (streamed) answer, full screen or in its own window -----
   const [big, setBig] = useState<BigState | null>(null);
   const [bigOpen, setBigOpen] = useState(false);
-  const [bigAuto, setBigAuto] = useSaved("dc.bigAuto", "1"); // open the big view on every ask
+  const [bigAuto, setBigAuto] = useSaved("dc.bigAuto2", ""); // answers already stream big in the chat // open the big view on every ask
   const chanRef = useRef<BroadcastChannel | null>(null);
+  useEffect(() => {
+    const el = chatRef.current;
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+  }, [lines.length, askLog.length, batches.length, factLog.length, youLog.length, big?.text, interim, liveBusy]);
+
   const popAliveRef = useRef(0); // last ping from a pop-out window
   const bigRef = useRef<BigState | null>(null);
   const pairRef = useRef("");
@@ -831,6 +878,7 @@ export default function Home() {
     setAskErr("");
     setAskOpen(true);
     const id = Date.now();
+    setYouLog((l) => [...l, { t: id, text: q, kind }].slice(-40));
     const kill = batches[0]?.kill_shot;
     let st: BigState = { id, question: q, kind, text: "", status: "thinking", kill };
     pushBig(st);
@@ -1544,11 +1592,97 @@ export default function Home() {
     );
   }
 
-  // ----- LIVE -----
+  // Hold-to-listen mic. Ask mode: hold while they talk, let go for a kill shot; a quick tap keeps it on.
+  // Auto mode: the button just turns listening on and off.
+  const micDown = () => {
+    clearTimeout(micTimer.current);
+    if (auto || micLock) return;
+    micDownAt.current = Date.now();
+    if (!listening) startListening();
+  };
+  const micUp = () => {
+    if (auto) return void (listening ? stopListening() : startListening());
+    if (micLock) {
+      setMicLock(false);
+      stopListening();
+      return;
+    }
+    if (!micDownAt.current) return;
+    const held = Date.now() - micDownAt.current;
+    const since = micDownAt.current;
+    micDownAt.current = 0;
+    if (held < 350) return void setMicLock(true); // a tap: keep listening until tapped again
+    // Give the last words a moment to arrive, then stop and answer what was just said.
+    micTimer.current = setTimeout(() => {
+      stopListening();
+      setTimeout(() => {
+        const mineNow = meRef.current;
+        if (linesRef.current.some((l) => l.t >= since - 1000 && (mineNow === null || l.speaker !== mineNow))) comebacksNow();
+      }, 400);
+    }, 900);
+  };
+
+  // ----- LIVE (chat layout) -----
+  type ChatItem =
+    | { t: number; type: "heard"; sp?: number; text: string }
+    | { t: number; type: "you"; text: string; kind: AskKind }
+    | { t: number; type: "answer"; a: AskAnswer }
+    | { t: number; type: "coach"; b: Batch }
+    | { t: number; type: "fact"; f: Fact };
+  const chat: ChatItem[] = [];
+  for (const l of lines.slice(-120)) {
+    const prev = chat.at(-1);
+    if (prev && prev.type === "heard" && prev.sp === l.speaker && l.t - prev.t < 20_000) prev.text += " " + l.text;
+    else chat.push({ t: l.t, type: "heard", sp: l.speaker, text: l.text });
+  }
+  for (const y of youLog) chat.push({ t: y.t, type: "you", text: y.text, kind: y.kind });
+  for (const a of askLog) chat.push({ t: a.id, type: "answer", a });
+  for (const b of batches) chat.push({ t: b.id, type: "coach", b });
+  for (const f of factLog) chat.push({ t: f.t, type: "fact", f: f.fact });
+  chat.sort((x, y) => x.t - y.t);
+  const streaming = askBusy && big && big.status !== "done" && big.status !== "error" ? big : null;
+  const streamView = streaming ? liveParse(streaming.text) : null;
+  const meterNow = batches.find((b) => typeof b.winning === "number");
+  const killNow = latest?.kill_shot;
+  const togglePanel = (p: Panel) => setPanel((x) => (x === p ? "" : p));
+  const heardName = (sp?: number) => (sp === undefined ? "Heard" : mine === null ? `Speaker ${sp + 1}` : sp === mine ? "You" : `Opponent ${sp + 1}`);
+  const coachCard = (b: Batch, newest: boolean) => (
+    <div className="cl-coach">
+      {b.claim && <div className="cl-claim"><span>They said</span> {b.claim}</div>}
+      {b.kill_shot && <CopyCard kind="Say this now" text={b.kill_shot} best={newest} small={!newest} badge="🎯 KILL SHOT" label="Kill shot" />}
+      {b.contradiction && (
+        <div className="alert contra">
+          <div className="alert-head">🔁 They contradicted themselves</div>
+          <p className="quote">Before: “{b.contradiction.then}”<br />Now: “{b.contradiction.now}”</p>
+          <CopyCard kind="Call it out" text={b.contradiction.callout} small label="Contradiction" />
+        </div>
+      )}
+      {b.fallacy && (
+        <div className="alert fallacy">
+          <div className="alert-head">⚠️ Fallacy: {b.fallacy.name}</div>
+          <CopyCard kind="Call it out" text={b.fallacy.counter} small label={`Fallacy: ${b.fallacy.name}`} />
+        </div>
+      )}
+      {!b.kill_shot && b.items[0] && <CopyCard kind={b.items[0].kind} text={b.items[0].text} best={newest} small={!newest} />}
+      {!!b.gotchas?.length && (
+        <div className="gotchas">
+          <div className="gotcha-head">🪤 Corner them</div>
+          {b.gotchas.map((g, i) => <CopyCard key={i} text={g} small label="Gotcha" />)}
+        </div>
+      )}
+      {b.items.length > (b.kill_shot ? 0 : 1) && (
+        <details className="more">
+          <summary>More comebacks ({b.items.length - (b.kill_shot ? 0 : 1)})</summary>
+          {b.items.slice(b.kill_shot ? 0 : 1).map((c, i) => <CopyCard key={i} kind={c.kind} text={c.text} small />)}
+        </details>
+      )}
+    </div>
+  );
+
   return (
     <FeedbackProvider value={fbCtx}>
     <PinProvider value={pinCtx}>
-    <div className="wrap live-wrap">
+    <div className="cl-wrap">
       {bigOpen && (
         <div className="big-overlay" role="dialog" aria-label="Big answer">
           <BigAnswer s={big} onClose={() => setBigOpen(false)} onPopOut={popOut} />
@@ -1562,339 +1696,265 @@ export default function Home() {
           </label>
         </div>
       )}
-      <div className="livebar">
-        <button className="topic link" style={{ textAlign: "left", color: "inherit" }} onClick={() => setEditing((e) => !e)}>
-          <b>{topic || "Live debate"}</b>
-          <span>
-            {side ? `You: ${side} · ` : ""}✎ change topic{me && me.limits.live > 0 ? ` · ${hours(Math.max(0, liveLeft))} left` : ""}
-          </span>
-        </button>
-        {starBtn(topic, side)}
-        {supported && (
-          <button
-            className={`listen-btn ${listening ? "on" : ""}`}
-            onClick={listening ? stopListening : startListening}
-            aria-label={listening ? "Stop listening" : "Start listening"}
-          >
-            {listening ? <><span className="sq" /> Stop listening</> : <>● Start listening</>}
-          </button>
-        )}
-        <button className="end-btn" onClick={endDebate} title="End debate">End</button>
-      </div>
-      {supported && (
-        <div className={`listen-status ${listening ? "on" : ""}`}>
-          <span className={`dot ${listening ? "live" : ""}`} />
-          {listening
-            ? "Listening. Tap Stop listening to turn the mic off."
-            : "Mic is off. Tap Start listening to turn it on."}
-        </div>
-      )}
-      <div className="mode-switch" role="group" aria-label="How it helps">
-        <button className={!auto ? "on" : ""} onClick={() => setMode("ask")}>🙋 I ask</button>
-        <button className={auto ? "on" : ""} onClick={() => setMode("auto")}>⚡ Auto comebacks</button>
-        <button className="big-btn" onClick={() => setBigOpen(true)} title="Show the answer big">⛶ Big answer</button>
-        <button className="big-btn" onClick={popOut} title="Open the answer in its own window">⧉</button>
-        <span className="hint">{auto ? "Sends comebacks on its own as they talk." : "Listens for context. Answers when you ask."}</span>
-      </div>
-      <div className="topic-strip">
-        {quickTopic === null ? (
-          <button className="chip type-chip" onClick={() => setQuickTopic("")}>✎ New topic</button>
-        ) : (
-          <form className="quick-topic" onSubmit={(e) => { e.preventDefault(); switchTopic(quickTopic); }}>
-            <input autoFocus value={quickTopic} onChange={(e) => setQuickTopic(e.target.value)} placeholder="New topic + Enter" enterKeyHint="go" />
-            <button type="button" className="x" onClick={() => setQuickTopic(null)}>×</button>
-          </form>
-        )}
-        {stars
-          .filter((st) => norm(st.topic) !== norm(topic))
-          .map((st) => (
-            <button key={"★" + st.topic} className="chip starred" onClick={() => switchTopic(st.topic, st.side || undefined)}>★ {st.topic}</button>
-          ))}
-        {[...recent.map((r) => r.topic), ...SUGGESTED]
-          .filter((t, i, a) => norm(t) !== norm(topic) && !isStarred(t) && a.findIndex((x) => norm(x) === norm(t)) === i)
-          .map((t) => (
-            <button key={t} className="chip" onClick={() => switchTopic(t)}>{t}</button>
-          ))}
-      </div>
-      {heardTopic && (
-        <div className="topic-heard">
-          <span>Sounds like the topic changed:</span>
-          <button className="btn small teal" onClick={() => switchTopic(heardTopic)}>Switch to “{heardTopic}”</button>
-          <button className="x" onClick={() => { dismissedRef.current.add(norm(heardTopic)); setHeardTopic(""); }} title="No, keep the topic">×</button>
-          <label className="auto-topic">
-            <input type="checkbox" checked={!!autoTopic} onChange={(e) => { setAutoTopic(e.target.checked ? "1" : ""); if (e.target.checked) switchTopic(heardTopic); }} />
-            Always switch automatically
-          </label>
-        </div>
-      )}
-      {switched && !heardTopic && (
-        <div className="topic-switched">
-          <span>Topic now: <b>{topic}</b></span>
-          <button className="link" onClick={() => { const s = switched; setSwitched(null); setTopic(s.from); setSide(s.side); if (autoTopic) dismissedRef.current.add(norm(topic)); }}>Undo</button>
-          {autoTopic && <button className="link" onClick={() => { setAutoTopic(""); setSwitched(null); }}>Turn off auto</button>}
-        </div>
-      )}
-      {showHowTo && (
-        <div className="howto">
-          <b>How this screen works</b>
-          <ul>
-            <li><b>Stop listening</b> (top right) turns the mic off. Tap again to turn it on.</li>
-            <li><b>Tap a comeback</b> to copy it.</li>
-            <li><b>🎯 Kill shot</b> is the one line to say now. ⚠️ flags a fallacy, 🔁 catches them contradicting themselves, 🪤 gives questions that corner them.</li>
-            <li><b>Type at the bottom:</b> ❓ Ask for a quick answer, or 💪 Stronger to sharpen your own argument.</li>
-            <li><b>⚡ Auto comebacks</b> (top) makes it suggest comebacks on its own.</li>
-            <li><b>Subject changed?</b> Tap <b>🔄 New subject</b> at the bottom. It finds the new subject from what was just said.</li>
-          </ul>
-          <button className="btn small" onClick={() => { setShowHowTo(false); localStorage.setItem("dc.howto", "1"); }}>Got it</button>
+      {drawer && (
+        <div className="cl-drawer-back" onClick={() => setDrawer(false)}>
+          <aside className="cl-drawer" onClick={(e) => e.stopPropagation()}>
+            <div className="cl-drawer-head">
+              <b>Past debates</b>
+              <button className="x" onClick={() => setDrawer(false)}>×</button>
+            </div>
+            <input className="hist-search" type="search" placeholder="🔍 Search what was said" value={drawerQ} onChange={(e) => setDrawerQ(e.target.value)} />
+            {drawerList === null ? (
+              <p className="hint">Loading…</p>
+            ) : drawerList.length === 0 ? (
+              <p className="hint">{drawerQ ? "Nothing matches." : "Nothing saved yet."}</p>
+            ) : (
+              drawerList.map((d) => (
+                <a key={d.id} className="cl-past" href={`/history#${d.id}`}>
+                  <b>{d.kind === "fact" ? "🔎" : d.kind === "prep" ? "📝" : "🎙"} {d.topic || "Debate"}</b>
+                  <span>{new Date(d.startedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}{d.snippet ? ` · ${d.snippet.slice(0, 80)}` : ""}</span>
+                </a>
+              ))
+            )}
+            <Link className="btn small" href="/history" style={{ marginTop: 10, textDecoration: "none", textAlign: "center" }}>Open full history</Link>
+          </aside>
         </div>
       )}
 
-      {demo && <p style={{ margin: "0 0 10px" }}>{demoBadge}</p>}
-      {editing && (
-        <div className="card stack">
-          <p className="hint" style={{ margin: 0 }}>Change the topic any time. It keeps listening.</p>
-          <div className="row">
-            <div>
-              <label>Topic</label>
-              <input autoFocus value={topic} onChange={(e) => setTopic(e.target.value)} placeholder="Type the new topic" />
-            </div>
-            <div>
-              <label>Your side</label>
-              <input value={side} onChange={(e) => setSide(e.target.value)} placeholder="e.g. Against" />
-            </div>
-          </div>
-          <div className="chips">
-            {SUGGESTED.map((t) => (
-              <button key={t} className={`chip ${topic === t ? "on" : ""}`} onClick={() => setTopic(t)}>{t}</button>
+      <header className="cl-top">
+        <div className="cl-row">
+          <button className="cl-icon" onClick={() => setDrawer(true)} title="Past debates" aria-label="Past debates">☰</button>
+          <button className="cl-topic" onClick={() => togglePanel("topic")}>
+            <b>{topic || "Live debate"}</b>
+            <span>{side ? `You: ${side}` : "✎ topic"}{me && me.limits.live > 0 ? ` · ${hours(Math.max(0, liveLeft))} left` : ""}</span>
+          </button>
+          {starBtn(topic, side)}
+          {meterNow && (
+            <span className={`cl-meter ${meterNow.winning! >= 55 ? "up" : meterNow.winning! <= 45 ? "down" : ""}`} title={meterNow.push ? `Push: ${plain(meterNow.push)}` : "Who's winning"}>
+              <i style={{ width: `${meterNow.winning}%` }} />
+              <em>{meterNow.winning}%</em>
+            </span>
+          )}
+          <button className="end-btn" onClick={endDebate} title="End debate">End</button>
+        </div>
+        {killNow && (
+          <button className="cl-kill" onClick={() => { copyText(plain(killNow)); setKillCopied(Date.now()); setTimeout(() => setKillCopied(0), 1400); }}>
+            <span>{killCopied ? "Copied ✓" : "🎯"}</span> <Rich text={killNow} />
+          </button>
+        )}
+        {meterNow?.push && <div className="cl-push">Push next: <Rich text={meterNow.push} /></div>}
+        <div className="cl-tools">
+          {points.length > 0 && <button className={panel === "points" ? "on" : ""} onClick={() => togglePanel("points")}>💡 Points</button>}
+          <button className={panel === "pins" ? "on" : ""} onClick={() => togglePanel("pins")}>📌 Pins{pins.length ? ` ${pins.length}` : ""}</button>
+          {playbookNow.length > 0 && <button className={panel === "playbook" ? "on" : ""} onClick={() => togglePanel("playbook")}>📖 Playbook</button>}
+          {sheet && <button className={panel === "prep" ? "on" : ""} onClick={() => togglePanel("prep")}>📝 Prep</button>}
+          <button onClick={() => setBigOpen(true)} title="Show the answer big">⛶ Big</button>
+          <button onClick={popOut} title="Open the answer in its own window">⧉ Window</button>
+          <button className={panel === "settings" ? "on" : ""} onClick={() => togglePanel("settings")}>⚙</button>
+        </div>
+        <div className="topic-strip cl-topics">
+          {quickTopic === null ? (
+            <button className="chip type-chip" onClick={() => setQuickTopic("")}>✎ New topic</button>
+          ) : (
+            <form className="quick-topic" onSubmit={(e) => { e.preventDefault(); switchTopic(quickTopic); }}>
+              <input autoFocus value={quickTopic} onChange={(e) => setQuickTopic(e.target.value)} placeholder="New topic + Enter" enterKeyHint="go" />
+              <button type="button" className="x" onClick={() => setQuickTopic(null)}>×</button>
+            </form>
+          )}
+          {stars
+            .filter((st) => norm(st.topic) !== norm(topic))
+            .map((st) => (
+              <button key={"★" + st.topic} className="chip starred" onClick={() => switchTopic(st.topic, st.side || undefined)}>★ {st.topic}</button>
             ))}
-          </div>
-          <button className="btn primary" onClick={() => setEditing(false)}>Done</button>
+          {[...recent.map((r) => r.topic), ...SUGGESTED]
+            .filter((t, i, a) => norm(t) !== norm(topic) && !isStarred(t) && a.findIndex((x) => norm(x) === norm(t)) === i)
+            .map((t) => (
+              <button key={t} className="chip" onClick={() => switchTopic(t)}>{t}</button>
+            ))}
         </div>
-      )}
-
-      <div className="grid">
-        <div>
-          {(factBusy || fact || factErr) && (
-            <div className="factbox">
-              <div className="top">
-                <h2 style={{ margin: 0 }}>Fact check</h2>
-                <button className="x" onClick={() => { setFact(null); setFactErr(""); }}>×</button>
-              </div>
-              {factBusy && <p className="thinking"><span className="dot live" /> Checking what they said…</p>}
-              {factErr && <div className="error">{factErr}</div>}
-              {factUpgrade && upgradeBtn}
-              {fact && <div style={{ marginTop: 8 }}><FactResult fact={fact} /></div>}
-            </div>
-          )}
-
-          {whoCard}
-          {!auto && (
-            <div className="ask-list">
-              {askBusy && <p className="thinking"><span className="dot live" /> {askBusy === "argument" ? "Making your argument stronger…" : "Finding a quick answer…"}</p>}
-              {askErr && <div className="error">{askErr}</div>}
-              {askLog.length === 0 && !askBusy && (
-                <div className="empty">
-                  {listening ? "Listening for context." : "Mic is off."} Type a question or your argument at the bottom.
-                  <br />❓ <b>Ask</b> gets a quick answer. 💪 <b>Stronger</b> sharpens your argument and checks it.
-                  <br />⚡ <b>Comebacks now</b> gives you a 🎯 kill shot and flags fallacies and contradictions.
+        {panel && (
+          <div className="cl-panel">
+            {panel === "topic" && (
+              <div className="stack">
+                <div className="row">
+                  <div>
+                    <label>Topic</label>
+                    <input value={topic} onChange={(e) => setTopic(e.target.value)} placeholder="Type the new topic" />
+                  </div>
+                  <div>
+                    <label>Your side</label>
+                    <input value={side} onChange={(e) => setSide(e.target.value)} placeholder="e.g. Against" />
+                  </div>
                 </div>
-              )}
-              {askLog[0] && <div className="ask-main">{askCard(askLog[0])}</div>}
-              {askLog.length > 1 && (
-                <details className="more earlier">
-                  <summary>Earlier answers ({askLog.length - 1})</summary>
-                  {askLog.slice(1).map((a) => <div key={a.id} className="ask-old">{askCard(a, true)}</div>)}
-                </details>
-              )}
-            </div>
-          )}
-          {liveBusy && <p className="thinking"><span className="dot live" /> Getting fresh comebacks…</p>}
-          {liveErr && <p className="error">{liveErr}</p>}
-          {liveErr && /live hours|fair-use|paid plans/.test(liveErr) && me?.plan !== "premium" && upgradeBtn}
-
-          <PinnedStrip pins={pins} onRemove={(p) => setPins(pins.filter((x) => !samePin(x, p)))} onAdd={(text) => togglePin({ text, kind: "Mine" })} />
-          {points.length > 0 && (
-            <div className="points">
-              <div className="points-head">
-                <span className="dot live" /> Your talking points
-                <button className="refresh" disabled={liveBusy} onClick={() => { lastSentRef.current = Date.now(); getComebacks(recentText(), true); }}>
-                  {liveBusy ? "…" : "↻ New"}
-                </button>
+                <button className="btn primary" onClick={() => setPanel("")}>Done</button>
               </div>
-              <ol>
-                {points.map((pt, i) => (
-                  <li key={pt}>
-                    <span className="pt-text"><Rich text={pt} /></span>
-                    <PinButton text={pt} kind="Talking point" compact />
-                    <Vote kind="point" text={pt.replace(/\*\*/g, "")} compact />
-                  </li>
+            )}
+            {panel === "points" && (
+              <div className="points">
+                <div className="points-head">
+                  <span className="dot live" /> Your talking points
+                  <button className="refresh" disabled={liveBusy} onClick={() => { lastSentRef.current = Date.now(); getComebacks(recentText(), true); }}>
+                    {liveBusy ? "…" : "↻ New"}
+                  </button>
+                </div>
+                <ol>
+                  {points.map((pt) => (
+                    <li key={pt}>
+                      <span className="pt-text"><Rich text={pt} /></span>
+                      <PinButton text={pt} kind="Talking point" compact />
+                      <Vote kind="point" text={pt.replace(/\*\*/g, "")} compact />
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            )}
+            {panel === "pins" && <PinnedStrip pins={pins} onRemove={(p) => setPins(pins.filter((x) => !samePin(x, p)))} onAdd={(text) => togglePin({ text, kind: "Mine" })} />}
+            {panel === "playbook" && (
+              <div>
+                <p className="hint" style={{ margin: "0 0 6px" }}>📖 Their usual arguments, with ready answers</p>
+                {playbookNow.map((it, i) => (
+                  <div key={i}>
+                    <p className="hint" style={{ margin: "8px 0 4px" }}>They say: {it.they_say}</p>
+                    <CopyCard text={it.answer} small label="Playbook" />
+                  </div>
                 ))}
-              </ol>
-            </div>
-          )}
-          {ready && (
-            <div className="ready">
-              <div className="ready-head">📖 Ready answer · they&apos;re saying “{ready.they_say}”</div>
-              <CopyCard text={ready.answer} small label="Playbook" />
-            </div>
-          )}
-          {latest ? (
-            <div className="quick">
-              {typeof latest.winning === "number" && (
-                <div className="meter">
-                  <div className="meter-top">
-                    <b className={latest.winning >= 55 ? "up" : latest.winning <= 45 ? "down" : ""}>
-                      {latest.winning >= 55 ? "You're ahead" : latest.winning <= 45 ? "You're behind" : "Even"} · {latest.winning}%
-                    </b>
-                    {latest.push && <span className="push">Push: <Rich text={latest.push} /></span>}
-                  </div>
-                  <div className="meter-bar"><span style={{ width: `${latest.winning}%` }} /></div>
+              </div>
+            )}
+            {panel === "prep" && sheet && <Sheet md={sheet} />}
+            {panel === "settings" && (
+              <div className="stack">
+                <div className="mode-switch" role="group" aria-label="How it helps">
+                  <button className={!auto ? "on" : ""} onClick={() => setMode("ask")}>🙋 I ask (hold to listen)</button>
+                  <button className={auto ? "on" : ""} onClick={() => { setMode("auto"); setMicLock(false); if (supported && !listening) startListening(); }}>⚡ Auto comebacks</button>
                 </div>
-              )}
-              {latest.claim && (
-                <div className="they-said">
-                  <span>They said</span>
-                  {latest.claim}
-                  <em>{Math.max(0, Math.round((Date.now() - latest.id) / 1000))}s ago</em>
-                </div>
-              )}
-              {latest.kill_shot && <CopyCard key={`${latest.id}-k`} kind="Say this now" text={latest.kill_shot} best badge="🎯 KILL SHOT" label="Kill shot" />}
-              {latest.contradiction && (
-                <div className="alert contra">
-                  <div className="alert-head">🔁 They contradicted themselves</div>
-                  <p className="quote">Before: “{latest.contradiction.then}”<br />Now: “{latest.contradiction.now}”</p>
-                  <CopyCard kind="Call it out" text={latest.contradiction.callout} small label="Contradiction" />
-                </div>
-              )}
-              {latest.fallacy && (
-                <div className="alert fallacy">
-                  <div className="alert-head">⚠️ Fallacy: {latest.fallacy.name}</div>
-                  <CopyCard kind="Call it out" text={latest.fallacy.counter} small label={`Fallacy: ${latest.fallacy.name}`} />
-                </div>
-              )}
-              {latest.items.map((c, i) => <CopyCard key={`${latest.id}-${i}`} kind={c.kind} text={c.text} best={!latest.kill_shot && i === 0} alt={!!latest.kill_shot || i > 0} />)}
-              {!!latest.gotchas?.length && (
-                <div className="gotchas">
-                  <div className="gotcha-head">🪤 Corner them</div>
-                  {latest.gotchas.map((g, i) => <CopyCard key={`${latest.id}-g${i}`} text={g} small label="Gotcha" />)}
-                </div>
-              )}
-            </div>
-          ) : !auto ? null : (
-            <div className="empty">
-              {listening
-                ? `Listening… Your first comebacks show up within ${every} seconds of them talking.`
-                : "Type what they said below, or tap Start listening."}
-              <br />Tap any comeback to copy it.
-            </div>
-          )}
-
-          {playbookNow.length > 0 && (
-            <details className="more playbook">
-              <summary>📖 Their usual arguments ({playbookNow.length})</summary>
-              {playbookNow.map((it, i) => (
-                <div key={i}>
-                  <p className="hint" style={{ margin: "10px 0 6px" }}>They say: {it.they_say}</p>
-                  <CopyCard text={it.answer} small label="Playbook" />
-                </div>
-              ))}
-            </details>
-          )}
-          {earlier.length > 0 && (
-            <details className="more earlier">
-              <summary>Earlier comebacks ({earlier.length * 3})</summary>
-              {earlier.map((b) => (
-                <div key={b.id}>
-                  {b.claim && <p className="hint" style={{ margin: "10px 0 6px" }}>They said: {b.claim}</p>}
-                  {b.items.map((c, i) => <CopyCard key={`${b.id}-${i}`} kind={c.kind} text={c.text} small />)}
-                </div>
-              ))}
-            </details>
-          )}
-        </div>
-
-        <div>
-          <div className="card">
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
-              <h2>What it hears</h2>
-              {mine !== null && (
-                <button className="link" onClick={() => setMe(null)}>You = Speaker {mine + 1} · change</button>
-              )}
-            </div>
-            <div className="transcript" ref={scrollRef}>
-              {turns.map((tn, i) =>
-                tn.sp === undefined ? (
-                  <span key={i}>{tn.text} </span>
-                ) : (
-                  <div key={i} style={{ marginBottom: 4 }}>
-                    <b style={{ color: tn.sp === mine ? "var(--accent2)" : "var(--accent)" }}>
-                      {mine === null ? `Speaker ${tn.sp + 1}` : tn.sp === mine ? "You" : `Opponent ${tn.sp + 1}`}:
-                    </b>{" "}
-                    {tn.text}
-                  </div>
-                )
-              )}{" "}
-              <span className="interim">{interim}</span>
-              {lines.length === 0 && !interim && "Nothing yet."}
-            </div>
-            <div className="row" style={{ marginTop: 10 }}>
-              <input
-                value={typed}
-                onChange={(e) => setTyped(e.target.value)}
-                placeholder="Or type what they said + Enter"
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && typed.trim()) {
-                    sendTyped();
-                    setTyped("");
-                  }
-                }}
-              />
-            </div>
-          </div>
-
-          {sheet && (
-            <div className="card">
-              <details>
-                <summary style={{ cursor: "pointer", fontWeight: 700 }}>📝 My prep sheet</summary>
-                <Sheet md={sheet} />
-              </details>
-            </div>
-          )}
-        </div>
-      </div>
-
-      <div className="dock">
-        {auto && askOpen && (askRes || askBusy || askErr) && (
-          <div className="ask-panel" role="dialog" aria-label="Answer">
-            <div className="ask-head">
-              <span className="ask-q">{askBusy ? "Looking it up…" : "Your answer"}</span>
-              <button className="x" onClick={() => { setAskOpen(false); setAskErr(""); }} title="Close">×</button>
-            </div>
-            {askErr && <div className="error">{askErr}</div>}
-            {askBusy && <div className="ask-loading"><span className="dot live" /> Finding a quick answer…</div>}
-            {!askBusy && askRes && askCard(askRes)}
+                <p className="hint" style={{ margin: 0 }}>
+                  {auto ? "Always listening. Sends comebacks on its own as they talk." : "Hold 🎙 while they talk. Let go and you get a kill shot. Tap 🎙 once to keep it on."}
+                </p>
+                {mine !== null && <button className="link" onClick={() => setMe(null)}>You = Speaker {mine + 1} · change</button>}
+                <input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="Type what they said + Enter"
+                  onKeyDown={(e) => { if (e.key === "Enter" && typed.trim()) { sendTyped(); setTyped(""); } }} />
+                <label className="hint big-auto" style={{ margin: 0 }}>
+                  <input type="checkbox" checked={!!bigAuto} onChange={(e) => setBigAuto(e.target.checked ? "1" : "")} /> Open answers full screen
+                </label>
+              </div>
+            )}
           </div>
         )}
-        <form className="ask-bar" onSubmit={(e) => { e.preventDefault(); askNow("question"); }}>
-          <input value={ask} onChange={(e) => setAsk(e.target.value)} placeholder="Ask, or type your argument…" enterKeyHint="search" maxLength={600} />
-          <button className="btn small primary" disabled={!!askBusy || !ask.trim()}>{askBusy === "question" ? "…" : "❓ Ask"}</button>
-          <button type="button" className="btn small teal" disabled={!!askBusy || !ask.trim()} onClick={() => askNow("argument")} title="Make my argument stronger">
-            {askBusy === "argument" ? "…" : "💪 Stronger"}
-          </button>
+        {heardTopic && (
+          <div className="topic-heard">
+            <span>Sounds like the topic changed:</span>
+            <button className="btn small teal" onClick={() => switchTopic(heardTopic)}>Switch to “{heardTopic}”</button>
+            <button className="x" onClick={() => { dismissedRef.current.add(norm(heardTopic)); setHeardTopic(""); }} title="No, keep the topic">×</button>
+          </div>
+        )}
+        {switched && !heardTopic && (
+          <div className="topic-switched">
+            <span>Topic now: <b>{topic}</b></span>
+            <button className="link" onClick={() => { const s = switched; setSwitched(null); setTopic(s.from); setSide(s.side); if (autoTopic) dismissedRef.current.add(norm(topic)); }}>Undo</button>
+            {autoTopic && <button className="link" onClick={() => { setAutoTopic(""); setSwitched(null); }}>Turn off auto</button>}
+          </div>
+        )}
+      </header>
+
+      <main className="cl-chat" ref={chatRef}>
+        {demo && <p style={{ margin: "0 0 10px" }}>{demoBadge}</p>}
+        {chat.length === 0 && !streaming && (
+          <div className="cl-hello">
+            <b>Ready.</b>
+            {auto ? (
+              <p>It&apos;s listening and will suggest comebacks on its own.</p>
+            ) : (
+              <p>
+                <b>Hold 🎙</b> while they talk, then let go for a 🎯 kill shot.
+                <br />Or type a question or your argument below.
+              </p>
+            )}
+          </div>
+        )}
+        {chat.map((c, i) => {
+          if (c.type === "heard")
+            return (
+              <div key={`h${c.t}`} className={`cl-msg heard ${c.sp !== undefined && c.sp === mine ? "mine" : ""}`}>
+                <span className="who">🎙 {heardName(c.sp)}</span>
+                {c.text}
+              </div>
+            );
+          if (c.type === "you")
+            return (
+              <div key={`y${c.t}`} className="cl-msg you">
+                {c.kind === "argument" ? "💪 " : ""}{c.text}
+              </div>
+            );
+          if (c.type === "answer") return <div key={`a${c.a.id}`} className="cl-msg ai">{askCard(c.a)}</div>;
+          if (c.type === "coach") return <div key={`c${c.b.id}`} className="cl-msg ai">{coachCard(c.b, c.b === latest)}</div>;
+          return (
+            <div key={`f${c.t}-${i}`} className="cl-msg ai">
+              <div className="cl-label">✓ Fact check</div>
+              <FactResult fact={c.f} />
+            </div>
+          );
+        })}
+        {streaming && (
+          <div className="cl-msg ai">
+            <div className="ask-body">
+              <div className="ask-q">{streaming.kind === "argument" ? "💪 Your argument, stronger" : "❓ " + streaming.question}</div>
+              {streamView?.answer ? (
+                <div className="ask-answer"><Rich text={streamView.answer} /><span className="caret" /></div>
+              ) : (
+                <p className="thinking"><span className="dot live" /> {streaming.status === "searching" ? "Checking the latest facts…" : "Thinking…"}</p>
+              )}
+              {streamView && streamView.points.length > 0 && <ul>{streamView.points.map((p, j) => <li key={j}><Rich text={p} /></li>)}</ul>}
+            </div>
+          </div>
+        )}
+        {liveBusy && <p className="thinking cl-msg"><span className="dot live" /> Getting your kill shot…</p>}
+        {factBusy && <p className="thinking cl-msg"><span className="dot live" /> Checking what they said…</p>}
+        {interim && <div className="cl-msg heard interim">🎙 {interim}</div>}
+      </main>
+
+      <footer className="cl-dock">
+        {whoCard}
+        {ready && (
+          <div className="ready">
+            <div className="ready-head">📖 Ready answer · they&apos;re saying “{ready.they_say}”</div>
+            <CopyCard text={ready.answer} small label="Playbook" />
+          </div>
+        )}
+        {(liveErr || askErr || factErr) && (
+          <div className="error cl-err">
+            {askErr || factErr || liveErr}
+            <button className="x" onClick={() => { setLiveErr(""); setAskErr(""); setFactErr(""); }}>×</button>
+          </div>
+        )}
+        {((liveErr && /live hours|fair-use|paid plans/.test(liveErr)) || factUpgrade) && me?.plan !== "premium" && upgradeBtn}
+        <form className="cl-input" onSubmit={(e) => { e.preventDefault(); askNow("question"); }}>
+          {supported && (
+            <button
+              type="button"
+              className={`cl-mic ${listening ? "on" : ""} ${micLock ? "lock" : ""}`}
+              onPointerDown={micDown}
+              onPointerUp={micUp}
+              onPointerLeave={(e) => { if (e.buttons) micUp(); }}
+              onPointerCancel={micUp}
+              onContextMenu={(e) => e.preventDefault()}
+              aria-label={auto ? (listening ? "Stop listening" : "Start listening") : "Hold to listen"}
+            >
+              🎙
+              <small>{auto ? (listening ? "On" : "Off") : micLock ? "On · tap" : listening ? "Listening" : "Hold"}</small>
+            </button>
+          )}
+          <input value={ask} onChange={(e) => setAsk(e.target.value)} placeholder="Ask, or type your argument…" enterKeyHint="send" maxLength={600} />
+          <button className="cl-send" disabled={!!askBusy || !ask.trim()} aria-label="Ask">{askBusy === "question" ? "…" : "➤"}</button>
         </form>
-        <div className="inner">
-          <button className="btn subject-btn" onClick={newSubjectNow} disabled={newSubjectWait === "find"}>
-            {newSubjectWait === "find" ? "🔄 Finding it…" : newSubjectWait === "wait" ? "👂 Listening for it…" : "🔄 New subject"}
+        <div className="cl-quick">
+          <button className="teal" disabled={factBusy || (lines.length === 0 && !ask.trim())} onClick={() => { if (ask.trim()) { setClaim(ask.trim()); runFact(ask.trim()); setAsk(""); } else factFromLive(); }}>✓ Fact check</button>
+          <button disabled={!!askBusy || !ask.trim()} onClick={() => askNow("argument")} title="Type your argument first">💪 Stronger</button>
+          <button className="subject" onClick={newSubjectNow} disabled={newSubjectWait === "find"}>
+            {newSubjectWait === "find" ? "🔄 Finding…" : newSubjectWait === "wait" ? "👂 Waiting…" : "🔄 New subject"}
           </button>
-          <button className="btn" disabled={liveBusy || (lines.length === 0 && !typed.trim())}
-            onClick={() => { if (typed.trim()) { sendTyped(); setTyped(""); } else comebacksNow(); }}>
-            ⚡ Comebacks now
-          </button>
-          <button className="btn teal" disabled={factBusy || lines.length === 0} onClick={factFromLive}>
-            ✓ Fact check that
-          </button>
+          <button disabled={liveBusy || lines.length === 0} onClick={comebacksNow}>⚡ Kill shot</button>
         </div>
-      </div>
+      </footer>
     </div>
     </PinProvider>
     </FeedbackProvider>
