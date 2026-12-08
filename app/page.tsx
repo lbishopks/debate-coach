@@ -108,6 +108,15 @@ export default function Home() {
   const [meErr, setMeErr] = useState("");
   const [planNote, setPlanNote] = useState("");
   const [billingBusy, setBillingBusy] = useState("");
+  const [pickedPlan, setPickedPlan] = useState("");
+
+  // Coming back from Stripe with the browser's Back button restores the old page,
+  // so clear "Opening…" or every plan button would stay locked.
+  useEffect(() => {
+    const reset = () => setBillingBusy("");
+    window.addEventListener("pageshow", reset);
+    return () => window.removeEventListener("pageshow", reset);
+  }, []);
   const [topic, setTopic] = useSaved("dc.topic", "");
   const [side, setSide] = useSaved("dc.side", "");
   const [every, setEvery] = useSaved("dc.every", "15");
@@ -230,6 +239,11 @@ export default function Home() {
     const url = new URL(window.location.href);
     const back = url.searchParams.get("billing");
     if (back) window.history.replaceState(null, "", url.pathname);
+    // Left Stripe without paying: reopen Plans so they can pick again.
+    if (back === "cancel") {
+      setPlanNote("No payment made. Pick a plan, or tap Back.");
+      setScreen("plans");
+    }
     // Coming back from Stripe: ask Stripe for the new plan right away.
     (back === "done" ? api("/api/billing/sync").catch(() => {}) : Promise.resolve()).then(refreshMe);
   }, [isSignedIn, refreshMe]);
@@ -772,8 +786,17 @@ export default function Home() {
         <div className="plans">
           {(me?.plans ?? []).map((p) => {
             const current = me?.plan === p.id;
+            const canPick = p.priceCents > 0 && !current && Boolean(me?.billing) && !billingBusy;
+            const picked = pickedPlan === p.id;
             return (
-              <div key={p.id} className={`card plancard ${current ? "current" : ""}`}>
+              <button
+                key={p.id}
+                type="button"
+                className={`card plancard ${current ? "current" : ""} ${picked ? "picked" : ""}`}
+                disabled={!canPick}
+                aria-pressed={picked}
+                onClick={() => setPickedPlan(picked ? "" : p.id)}
+              >
                 <h2>{p.name}</h2>
                 <div className="price">{money(p.priceCents)}<span>{p.priceCents ? " / month" : ""}</span></div>
                 <p className="hint">{p.blurb}</p>
@@ -782,17 +805,23 @@ export default function Home() {
                   <li>{p.limits.fact} fact checks</li>
                   <li>{p.limits.prep} prep sheets</li>
                 </ul>
-                {current ? (
-                  <p className="badge">Your plan</p>
-                ) : p.priceCents > 0 ? (
-                  <button className="btn primary" disabled={!me?.billing || Boolean(billingBusy)} onClick={() => openBilling(p.id)}>
-                    {billingBusy === p.id ? "Opening…" : me?.plan === "free" ? `Get ${p.name}` : `Switch to ${p.name}`}
-                  </button>
-                ) : null}
-              </div>
+                {current ? <span className="badge">Your plan</span> : canPick ? <span className="pick">{picked ? "✓ Selected" : "Tap to select"}</span> : null}
+              </button>
             );
           })}
         </div>
+        {(() => {
+          const chosen = me?.plans.find((p) => p.id === pickedPlan);
+          if (!chosen) return me && me.plan === "free" ? <p className="hint">Tap a plan to select it. Tap again to unselect.</p> : null;
+          return (
+            <div className="plan-go">
+              <button className="btn big primary" disabled={Boolean(billingBusy)} onClick={() => openBilling(chosen.id)}>
+                {billingBusy ? "Opening…" : `${me?.plan === "free" ? "Continue with" : "Switch to"} ${chosen.name} · ${money(chosen.priceCents)}/month`}
+              </button>
+              <button className="link" disabled={Boolean(billingBusy)} onClick={() => setPickedPlan("")}>Change plan</button>
+            </div>
+          );
+        })()}
         {me && me.plan !== "free" && (
           <button className="btn" disabled={Boolean(billingBusy)} onClick={() => openBilling()}>
             {billingBusy === "portal" ? "Opening…" : "Manage billing, change card or cancel"}
