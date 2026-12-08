@@ -141,6 +141,51 @@ export default function Home() {
   const [every, setEvery] = useSaved("dc.every", "15");
   const [demo, setDemo] = useState(false);
 
+  // ----- Fast topic switching -----
+  const [recentRaw, setRecentRaw] = useSaved("dc.recent", "[]");
+  const [autoTopic, setAutoTopic] = useSaved("dc.autoTopic", "1");
+  const [heardTopic, setHeardTopic] = useState(""); // a new subject the AI noticed
+  const [quickTopic, setQuickTopic] = useState<string | null>(null); // the quick type box
+  const [switched, setSwitched] = useState<{ from: string; side: string } | null>(null);
+  const dismissedRef = useRef(new Set<string>());
+  const recent: { topic: string; side: string }[] = (() => {
+    try {
+      return JSON.parse(recentRaw);
+    } catch {
+      return [];
+    }
+  })();
+  const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9 ]/g, "").trim();
+
+  /** Switch subject instantly. Listening keeps going. */
+  const switchTopic = (t: string, newSide?: string) => {
+    t = t.trim();
+    if (!t || norm(t) === norm(topic)) return;
+    const remembered = recent.find((r) => norm(r.topic) === norm(t))?.side;
+    const list = [{ topic, side }, ...recent].filter((r, i, a) => r.topic && norm(r.topic) !== norm(t) && a.findIndex((x) => norm(x.topic) === norm(r.topic)) === i);
+    setRecentRaw(JSON.stringify(list.slice(0, 6)));
+    setSwitched({ from: topic, side });
+    setTopic(t);
+    setSide(newSide ?? remembered ?? "");
+    setHeardTopic("");
+    setQuickTopic(null);
+  };
+
+  useEffect(() => {
+    if (!switched) return;
+    const id = setTimeout(() => setSwitched(null), 8000);
+    return () => clearTimeout(id);
+  }, [switched]);
+
+  const onTopicHeard = (t?: string) => {
+    if (!t || norm(t) === norm(topic) || dismissedRef.current.has(norm(t))) return;
+    // Ignore tiny rewordings of the current topic ("Gun control" vs "Gun control laws").
+    const a = new Set(norm(t).split(" ")), b = norm(topic).split(" ");
+    if (topic && b.filter((w) => w.length > 3 && a.has(w)).length >= Math.min(2, b.length)) return;
+    if (autoTopic) switchTopic(t);
+    else setHeardTopic(t);
+  };
+
   // ----- Listening + comebacks -----
   const [listening, setListening] = useState(false);
   const [supported, setSupported] = useState(true);
@@ -221,9 +266,10 @@ export default function Home() {
       setLiveBusy(true);
       setLiveErr("");
       try {
-        const data = await api<{ comebacks: Comeback[] }>("/api/comebacks", { transcript, topic, side }, code);
+        const data = await api<{ comebacks: Comeback[]; topic_now?: string }>("/api/comebacks", { transcript, topic, side }, code);
         setDemo(Boolean(data.demo));
         setBatches((b) => [{ id: Date.now(), items: data.comebacks }, ...b].slice(0, 8));
+        onTopicHeard(data.topic_now);
       } catch (e) {
         setLiveErr((e as Error).message);
       } finally {
@@ -231,6 +277,7 @@ export default function Home() {
         setLiveBusy(false);
       }
     },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [topic, side, code]
   );
 
@@ -631,18 +678,50 @@ export default function Home() {
         <div className={`listen-status ${listening ? "on" : ""}`}>
           <span className={`dot ${listening ? "live" : ""}`} />
           {listening
-            ? "Listening to the room. Tap Stop listening to pause the mic."
+            ? "Listening. Tap Stop listening to turn the mic off."
             : "Mic is off. Tap Start listening to turn it on."}
+        </div>
+      )}
+      <div className="topic-strip">
+        {quickTopic === null ? (
+          <button className="chip type-chip" onClick={() => setQuickTopic("")}>✎ New topic</button>
+        ) : (
+          <form className="quick-topic" onSubmit={(e) => { e.preventDefault(); switchTopic(quickTopic); }}>
+            <input autoFocus value={quickTopic} onChange={(e) => setQuickTopic(e.target.value)} placeholder="New topic + Enter" enterKeyHint="go" />
+            <button type="button" className="x" onClick={() => setQuickTopic(null)}>×</button>
+          </form>
+        )}
+        {[...recent.map((r) => r.topic), ...SUGGESTED]
+          .filter((t, i, a) => norm(t) !== norm(topic) && a.findIndex((x) => norm(x) === norm(t)) === i)
+          .map((t) => (
+            <button key={t} className="chip" onClick={() => switchTopic(t)}>{t}</button>
+          ))}
+      </div>
+      {heardTopic && (
+        <div className="topic-heard">
+          <span>Sounds like the topic changed:</span>
+          <button className="btn small teal" onClick={() => switchTopic(heardTopic)}>Switch to “{heardTopic}”</button>
+          <button className="x" onClick={() => { dismissedRef.current.add(norm(heardTopic)); setHeardTopic(""); }} title="No, keep the topic">×</button>
+          <label className="auto-topic">
+            <input type="checkbox" checked={!!autoTopic} onChange={(e) => { setAutoTopic(e.target.checked ? "1" : ""); if (e.target.checked) switchTopic(heardTopic); }} />
+            Always switch automatically
+          </label>
+        </div>
+      )}
+      {switched && !heardTopic && (
+        <div className="topic-switched">
+          <span>Topic now: <b>{topic}</b></span>
+          <button className="link" onClick={() => { const s = switched; setSwitched(null); setTopic(s.from); setSide(s.side); if (autoTopic) dismissedRef.current.add(norm(topic)); }}>Undo</button>
+          {autoTopic && <button className="link" onClick={() => { setAutoTopic(""); setSwitched(null); }}>Turn off auto</button>}
         </div>
       )}
       {showHowTo && (
         <div className="howto">
           <b>How this screen works</b>
           <ul>
-            <li><b>Start / Stop listening</b> (top right) turns the mic on and off. Your debate stays on screen.</li>
-            <li><b>Tap a comeback</b> to copy it, then paste it in TikTok.</li>
-            <li><b>Tap the topic</b> to change it mid-debate.</li>
-            <li><b>End</b> stops listening and takes you back to the start.</li>
+            <li><b>Stop listening</b> (top right) turns the mic off. Tap again to turn it on.</li>
+            <li><b>Tap a comeback</b> to copy it.</li>
+            <li><b>Topic changed?</b> It follows on its own. Or tap a topic chip.</li>
           </ul>
           <button className="btn small" onClick={() => { setShowHowTo(false); localStorage.setItem("dc.howto", "1"); }}>Got it</button>
         </div>
