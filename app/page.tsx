@@ -2,12 +2,13 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { DeepgramListener, type Segment } from "@/lib/deepgram";
+import { DEFAULT_PREFS, LANGUAGES, LENGTHS, STYLES, STYLE_HELP, TONES, TONE_HELP, type Prefs, cleanPrefs } from "@/lib/prefs";
 
 type Comeback = { kind: string; text: string };
 type Batch = { id: number; items: Comeback[] };
 type Line = { t: number; text: string; speaker?: number };
 type Fact = { claim: string; verdict: string; why: string; sources: { title: string; url: string }[] };
-type Screen = "setup" | "live" | "prep" | "fact";
+type Screen = "setup" | "live" | "prep" | "fact" | "style";
 
 // The browser's built-in speech recognition (Chrome, Edge, Safari). Typed loosely on purpose.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -140,6 +141,15 @@ export default function Home() {
   const [code, setCode] = useSaved("dc.code", "");
   const [every, setEvery] = useSaved("dc.every", "15");
   const [demo, setDemo] = useState(false);
+  const [prefsRaw, setPrefsRaw] = useSaved("dc.prefs", "");
+  const prefs: Prefs = (() => {
+    try {
+      return cleanPrefs(prefsRaw ? JSON.parse(prefsRaw) : DEFAULT_PREFS);
+    } catch {
+      return DEFAULT_PREFS;
+    }
+  })();
+  const setPref = (p: Partial<Prefs>) => setPrefsRaw(JSON.stringify({ ...prefs, ...p }));
 
   // ----- Fast topic switching -----
   const [recentRaw, setRecentRaw] = useSaved("dc.recent", "[]");
@@ -266,7 +276,7 @@ export default function Home() {
       setLiveBusy(true);
       setLiveErr("");
       try {
-        const data = await api<{ comebacks: Comeback[]; topic_now?: string }>("/api/comebacks", { transcript, topic, side }, code);
+        const data = await api<{ comebacks: Comeback[]; topic_now?: string }>("/api/comebacks", { transcript, topic, side, prefs }, code);
         setDemo(Boolean(data.demo));
         setBatches((b) => [{ id: Date.now(), items: data.comebacks }, ...b].slice(0, 8));
         onTopicHeard(data.topic_now);
@@ -278,7 +288,7 @@ export default function Home() {
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [topic, side, code]
+    [topic, side, code, prefsRaw]
   );
 
   // Every N seconds, if new speech came in, ask for comebacks.
@@ -440,7 +450,7 @@ export default function Home() {
     setFactErr("");
     setFact(null);
     try {
-      const data = await api<Fact>("/api/factcheck", { claim: text }, code);
+      const data = await api<Fact>("/api/factcheck", { claim: text, prefs }, code);
       setDemo(Boolean(data.demo));
       setFact(data);
     } catch (e) {
@@ -586,6 +596,9 @@ export default function Home() {
           <button className="btn" onClick={() => setScreen("prep")}>📝 Prep this topic first</button>
           <button className="btn" onClick={() => { setFact(null); setFactErr(""); setScreen("fact"); }}>✓ Fact check something</button>
         </div>
+        <button className="btn style-link" onClick={() => setScreen("style")}>
+          🎯 My debate style <span>{prefs.tone} · {prefs.length} · {prefs.style}{prefs.language !== "English" ? ` · ${prefs.language}` : ""}</span>
+        </button>
       </div>
     );
   }
@@ -629,6 +642,45 @@ export default function Home() {
               <p className="hint">Your sheet shows up here. It stays with you on the live screen.</p>
             )}
           </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (screen === "style") {
+    const Group = <T extends string>({ label, options, value, help, onPick }: { label: string; options: readonly T[]; value: T; help?: Record<T, string>; onPick: (v: T) => void }) => (
+      <div>
+        <label>{label}</label>
+        <div className="seg">
+          {options.map((o) => (
+            <button key={o} className={value === o ? "on" : ""} onClick={() => onPick(o)}>{o}</button>
+          ))}
+        </div>
+        {help && <p className="hint" style={{ margin: "4px 0 0" }}>{help[value]}</p>}
+      </div>
+    );
+    return (
+      <div className="wrap" style={{ maxWidth: 560 }}>
+        <header>
+          <button className="link" onClick={() => setScreen("setup")}>← Back</button>
+        </header>
+        <h1 className="screen-title">My debate style</h1>
+        <p className="sub">Tap to choose. Your comebacks will sound like this. Saved automatically.</p>
+        <div className="card stack">
+          <Group label="Tone" options={TONES} value={prefs.tone} help={TONE_HELP} onPick={(tone) => setPref({ tone })} />
+          <Group label="Comeback length" options={LENGTHS} value={prefs.length} onPick={(length) => setPref({ length })} />
+          <Group label="Style" options={STYLES} value={prefs.style} help={STYLE_HELP} onPick={(style) => setPref({ style })} />
+          <div>
+            <label>Language</label>
+            <select value={prefs.language} onChange={(e) => setPref({ language: e.target.value })}>
+              {LANGUAGES.map((l) => <option key={l}>{l}</option>)}
+            </select>
+          </div>
+          <div>
+            <label>Anything to avoid? (optional)</label>
+            <input value={prefs.avoid} onChange={(e) => setPref({ avoid: e.target.value })} maxLength={200} placeholder="e.g. no swearing, don't mention my religion" />
+          </div>
+          <button className="btn big primary" onClick={() => setScreen("setup")} style={{ marginTop: 16 }}>Done</button>
         </div>
       </div>
     );

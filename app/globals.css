@@ -125,3 +125,10 @@ details.more summary { cursor: pointer; color: var(--muted); font-size: 14px; pa
 .topic-switched { background: var(--panel); border-color: var(--line); color: var(--muted); flex-wrap: nowrap; padding: 6px 12px; }
 .topic-switched > span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .topic-switched b { color: var(--text); }
+
+/* ---- debate style ---- */
+.seg { display: flex; gap: 6px; background: var(--panel2); padding: 4px; border-radius: 12px; border: 1px solid var(--line); }
+.seg button { flex: 1; padding: 12px 4px; border: 0; border-radius: 9px; background: transparent; color: var(--muted); font-weight: 700; cursor: pointer; font-size: 15px; }
+.seg button.on { background: var(--accent); color: white; }
+.style-link { display: flex; width: 100%; justify-content: space-between; align-items: center; gap: 10px; margin-top: 10px; text-align: left; }
+.style-link span { font-weight: 500; font-size: 13px; color: var(--muted); }

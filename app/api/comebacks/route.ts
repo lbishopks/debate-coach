@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
+import { cleanPrefs, comebackStyleText } from "@/lib/prefs";
 import { LIVE_MODEL, checkAccess, clip, errorResponse, getClient, isDemo } from "@/lib/server";
 
 const Comebacks = z.object({
@@ -35,6 +36,7 @@ export async function POST(req: Request) {
   const transcript = clip(body.transcript, 3000);
   const topic = clip(body.topic, 300);
   const side = clip(body.side, 300);
+  const prefs = cleanPrefs(body.prefs);
   if (!transcript) return NextResponse.json({ error: "Nothing heard yet." }, { status: 400 });
 
   if (isDemo()) {
@@ -53,7 +55,7 @@ export async function POST(req: Request) {
       model: LIVE_MODEL,
       max_tokens: 2000,
       output_config: { effort: "low", format: zodOutputFormat(Comebacks) },
-      system: SYSTEM,
+      system: `${SYSTEM}\n\nThe debater's style preferences (these override the length and mix rules above):\n${comebackStyleText(prefs)}`,
       messages: [
         {
           role: "user",
