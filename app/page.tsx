@@ -7,7 +7,7 @@ import { CopyCard, FactResult, Rich, type Fact } from "@/components/Cards";
 import { FeedbackProvider, Vote } from "@/components/Feedback";
 import { type Pin, PinButton, PinProvider, PinnedStrip } from "@/components/Pins";
 import { DeepgramListener, type Segment } from "@/lib/deepgram";
-import { DEFAULT_PREFS, LANGUAGES, LENGTHS, STYLES, STYLE_HELP, TONES, TONE_HELP, type Prefs, cleanPrefs } from "@/lib/prefs";
+import { BELIEFS_MAX, DEFAULT_PREFS, LANGUAGES, LENGTHS, STYLES, STYLE_HELP, TONES, TONE_HELP, type Prefs, cleanPrefs } from "@/lib/prefs";
 import { type Debate, newDebateId, saveDebate } from "@/lib/history";
 
 type Comeback = { kind: string; text: string };
@@ -798,7 +798,7 @@ export default function Home() {
     setPrepBusy(true);
     setPrepErr("");
     try {
-      const data = await api<{ sheet: string }>("/api/prep", { topic, side, notes });
+      const data = await api<{ sheet: string }>("/api/prep", { topic, side, notes, prefs });
       setDemo(Boolean(data.demo));
       setSheet(data.sheet);
     } catch (e) {
@@ -1160,7 +1160,7 @@ export default function Home() {
           <button className="btn" onClick={() => { setFact(null); setFactErr(""); setScreen("fact"); }}>✓ Fact check something</button>
         </div>
         <button className="btn style-link" onClick={() => setScreen("style")}>
-          🎯 My debate style <span>{prefs.tone} · {prefs.length} · {prefs.style}{prefs.language !== "English" ? ` · ${prefs.language}` : ""}</span>
+          🎯 My debate style <span>{prefs.tone} · {prefs.length} · {prefs.style}{prefs.language !== "English" ? ` · ${prefs.language}` : ""}{prefs.beliefs ? " · ✓ Beliefs" : ""}</span>
         </button>
         <Link className="btn hist-link" href="/history">🕘 Past debates</Link>
         <div className="row account-row">
@@ -1260,6 +1260,19 @@ export default function Home() {
             <select value={prefs.language} onChange={(e) => setPref({ language: e.target.value })}>
               {LANGUAGES.map((l) => <option key={l}>{l}</option>)}
             </select>
+          </div>
+          <div>
+            <label>What I believe (optional)</label>
+            <textarea
+              className="beliefs"
+              value={prefs.beliefs}
+              onChange={(e) => setPref({ beliefs: e.target.value })}
+              maxLength={BELIEFS_MAX}
+              placeholder="Your faith, your politics, the values you care about most. In your own words."
+            />
+            <p className="hint" style={{ margin: "4px 0 0" }}>
+              A sentence or two. Comebacks, talking points and prep will argue from this. {prefs.beliefs.length}/{BELIEFS_MAX}
+            </p>
           </div>
           <div>
             <label>Anything to avoid? (optional)</label>

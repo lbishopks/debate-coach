@@ -220,6 +220,7 @@ a.link { text-decoration: none; }
 .factbox h2 { font-size: 15px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
 .hist-item b { color: var(--text); }
 a.btn { color: inherit; text-decoration: none; } a.btn.primary { color: #fff; }
+textarea.beliefs { min-height: 70px; }
 
 /* ---- one-tap feedback ---- */
 .cb-wrap { position: relative; }
