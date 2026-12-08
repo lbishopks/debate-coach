@@ -95,6 +95,9 @@ export function cleanDebate(raw: unknown): Debate | null {
 /** Saves a session and removes the oldest ones beyond what the plan keeps. */
 export async function storeDebate(uid: string, d: Debate, keep: number) {
   const r = redis();
+  // Ignore a snapshot older than the saved one (saves can arrive out of order).
+  const saved = await r.hget<DebateSummary>(metaKey(uid), d.id);
+  if (saved && saved.endedAt > d.endedAt) return;
   await r
     .pipeline()
     .set(bodyKey(uid, d.id), d)

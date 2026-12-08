@@ -84,14 +84,28 @@ const SAVE_EVERY_MS = 4000;
 const pending = new Map<string, Debate>();
 let timer: ReturnType<typeof setTimeout> | undefined;
 
-async function post(d: Debate, keepalive = false) {
+/** Sends one whole session. True if the server saved it. */
+async function post(d: Debate, keepalive = false): Promise<boolean> {
   const body = JSON.stringify(d);
   try {
     // keepalive (for closing tabs) only allows small bodies; bigger saves go the normal way.
-    await fetch("/api/history", { method: "POST", headers: { "Content-Type": "application/json" }, body, keepalive: keepalive && body.length < 60_000 });
+    const res = await fetch("/api/history", { method: "POST", headers: { "Content-Type": "application/json" }, body, keepalive: keepalive && body.length < 60_000 });
+    return res.ok;
   } catch {
-    // Offline or closed: the next save sends the whole session again.
+    return false; // offline or closed: the next save sends the whole session again
   }
+}
+
+// One save at a time per session, so an older snapshot can't land after a newer one.
+// (The server also ignores a snapshot older than the one it has.)
+const inFlight = new Map<string, Promise<unknown>>();
+function postInOrder(d: Debate) {
+  const next = (inFlight.get(d.id) ?? Promise.resolve()).then(() => post(d));
+  inFlight.set(d.id, next);
+  next.finally(() => {
+    if (inFlight.get(d.id) === next) inFlight.delete(d.id);
+  });
+  return next;
 }
 
 function flush(keepalive = false) {
@@ -99,7 +113,8 @@ function flush(keepalive = false) {
   timer = undefined;
   const list = [...pending.values()];
   pending.clear();
-  return Promise.all(list.map((d) => post(d, keepalive)));
+  // When the tab is closing there is no time to wait in line: send now (newest snapshot wins on the server).
+  return Promise.all(list.map((d) => (keepalive ? post(d, true) : postInOrder(d))));
 }
 
 /**
@@ -138,16 +153,22 @@ export async function moveOldDebates() {
   if (typeof window === "undefined") return;
   const raw = localStorage.getItem(OLD_KEY);
   if (!raw) return;
+  let list: Debate[];
   try {
-    const list = JSON.parse(raw) as Debate[];
-    if (Array.isArray(list)) {
-      // Oldest first, so the newest stay if the plan keeps only a few.
-      for (const d of [...list].sort((a, b) => a.startedAt - b.startedAt)) await post({ ...d, kind: d.kind ?? "live" });
-    }
+    list = JSON.parse(raw) as Debate[];
+    if (!Array.isArray(list)) throw new Error();
   } catch {
-    // Unreadable: nothing to move.
+    localStorage.removeItem(OLD_KEY); // unreadable: nothing to move
+    return;
   }
-  localStorage.removeItem(OLD_KEY);
+  // Oldest first, so the newest stay if the plan keeps only a few. Keep any that didn't upload
+  // (signed out, offline, busy) in this browser and try again next visit.
+  const left: Debate[] = [];
+  for (const d of [...list].sort((a, b) => a.startedAt - b.startedAt)) {
+    if (!(await post({ ...d, kind: d.kind ?? "live" }))) left.push(d);
+  }
+  if (left.length) localStorage.setItem(OLD_KEY, JSON.stringify(left));
+  else localStorage.removeItem(OLD_KEY);
 }
 
 export function newDebateId() {
