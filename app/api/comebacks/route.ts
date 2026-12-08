@@ -23,7 +23,7 @@ const Comebacks = z.object({
 });
 
 const SYSTEM = `You are a sharp debate coach whispering to a debater during a live debate (a livestream, call or in person).
-You get a rolling speech-to-text transcript of the last minute. It may contain transcription errors.
+You get a speech-to-text transcript of recent speech: everything said since your last answer, plus some context before it. It may contain transcription errors.
 Lines may be labeled: "ME:" is the debater you are helping, "OPPONENT 1:", "OPPONENT 2:" etc. are the other side, and "SPEAKER n:" means it's not known yet who is who. Unlabeled text may mix everyone.
 Focus on the most recent claim from an OPPONENT (never rebut the debater's own lines) and give exactly 3 comebacks the debater can say or paste right now.
 Rules:
@@ -43,7 +43,7 @@ export async function POST(req: Request) {
   const who = await allow("live");
   if (who instanceof NextResponse) return who;
   const body = await req.json().catch(() => ({}));
-  let transcript = clip(body.transcript, 3000);
+  let transcript = clip(body.transcript, 6000);
   const topic = clip(body.topic, 300);
   const side = clip(body.side, 300);
   const prefs = cleanPrefs(body.prefs);

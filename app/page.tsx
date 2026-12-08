@@ -4,6 +4,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { SignInButton, SignUpButton, UserButton, useAuth, useClerk } from "@clerk/nextjs";
 import Link from "next/link";
 import { CopyCard, FactResult, Rich, type Fact } from "@/components/Cards";
+import { FeedbackProvider, Vote } from "@/components/Feedback";
+import { type Pin, PinButton, PinProvider, PinnedStrip } from "@/components/Pins";
 import { DeepgramListener, type Segment } from "@/lib/deepgram";
 import { DEFAULT_PREFS, LANGUAGES, LENGTHS, STYLES, STYLE_HELP, TONES, TONE_HELP, type Prefs, cleanPrefs } from "@/lib/prefs";
 import { type Debate, newDebateId, saveDebate } from "@/lib/history";
@@ -21,7 +23,9 @@ type Me = { plan: string; used: Limits; limits: Limits; paused: boolean; billing
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Recognizer = any;
 
+const SPEEDS = ["Normal", "Fast"] as const;
 const WINDOW_MS = 60_000; // send the last 60 seconds of speech
+const MIN_GAP_MS = 6_000; // live answers at most every 6 s (server allows 10 a minute)
 
 const SUGGESTED = [
   "Does God exist?",
@@ -195,7 +199,11 @@ export default function Home() {
   const recRef = useRef<Recognizer>(null);
   const wantRef = useRef(false);
   const linesRef = useRef<Line[]>([]);
-  const lastSentRef = useRef(0);
+  const lastSentRef = useRef(0); // time of the newest line already sent to the AI
+  const lastCallRef = useRef(0);
+  const pendingRef = useRef(false);
+  const sendFreshRef = useRef<() => void>(() => {});
+  const laterRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const busyRef = useRef(false);
   const wakeRef = useRef<WakeLockSentinel | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -377,26 +385,62 @@ export default function Home() {
       } finally {
         busyRef.current = false;
         setLiveBusy(false);
+        if (pendingRef.current) {
+          pendingRef.current = false;
+          setTimeout(() => sendFreshRef.current(), 0);
+        }
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [topic, side, prefsRaw]
   );
 
-  // Every N seconds, if new speech came in, ask for comebacks.
+  // Sends everything said since the last request (plus some context before it), so nothing is skipped.
+  // If a request is still running, it waits and sends right after it finishes.
+  const sendFresh = useCallback(() => {
+    if (busyRef.current) {
+      pendingRef.current = true;
+      return;
+    }
+    const mine = meRef.current;
+    const others = mine === null ? linesRef.current : linesRef.current.filter((l) => l.speaker !== mine);
+    const newest = others.at(-1)?.t ?? 0;
+    if (newest <= lastSentRef.current) return;
+    // Stay under the server's limit (COMEBACKS_PER_MINUTE = 10): at most one call every 6 s.
+    const wait = MIN_GAP_MS - (Date.now() - lastCallRef.current);
+    if (wait > 0) {
+      clearTimeout(laterRef.current);
+      laterRef.current = setTimeout(() => sendFreshRef.current(), wait);
+      return;
+    }
+    const ms = Math.min(5 * 60_000, Math.max(WINDOW_MS, Date.now() - lastSentRef.current + 20_000));
+    lastSentRef.current = newest;
+    lastCallRef.current = Date.now();
+    getComebacks(recentText(ms));
+  }, [getComebacks, recentText]);
+  useEffect(() => {
+    sendFreshRef.current = sendFresh;
+  }, [sendFresh]);
+
+  // Answer as soon as the other side pauses (about 1 second of quiet), not only on the timer.
   useEffect(() => {
     if (!listening) return;
-    const id = setInterval(() => {
-      const mine = meRef.current;
-      const others = mine === null ? linesRef.current : linesRef.current.filter((l) => l.speaker !== mine);
-      const newest = others.at(-1)?.t ?? 0;
-      if (newest > lastSentRef.current) {
-        lastSentRef.current = newest;
-        getComebacks(recentText());
-      }
-    }, Math.max(8, Number(every) || 15) * 1000);
-    return () => clearInterval(id);
-  }, [listening, every, getComebacks, recentText]);
+    const last = lines.at(-1);
+    if (!last || (meRef.current !== null && last.speaker === meRef.current)) return;
+    const gap = Math.max(1200, MIN_GAP_MS - (Date.now() - lastCallRef.current));
+    const id = setTimeout(sendFresh, gap);
+    return () => clearTimeout(id);
+  }, [lines, listening, sendFresh]);
+
+  // Safety net: every N seconds, send anything new that hasn't been answered yet.
+  useEffect(() => {
+    if (!listening) return;
+    const id = setInterval(sendFresh, Math.max(5, Number(every) || 15) * 1000);
+    return () => {
+      clearInterval(id);
+      clearTimeout(laterRef.current);
+    };
+  }, [listening, every, sendFresh]);
 
   // While listening, use one minute of live time each minute. Stops when time runs out.
   const stopListeningRef = useRef<() => void>(() => {});
@@ -567,8 +611,13 @@ export default function Home() {
     const text = typed.trim();
     if (!text) return;
     const t = Date.now();
-    lastSentRef.current = t;
     setLines((l) => [...l, { t, text }].slice(-300));
+    if (busyRef.current) {
+      pendingRef.current = true; // sent right after the current answer arrives
+      return;
+    }
+    lastSentRef.current = t;
+    lastCallRef.current = t;
     getComebacks(text);
   };
 
@@ -751,7 +800,7 @@ export default function Home() {
   const startHistory = () => {
     if (debateRef.current) return;
     const now = Date.now();
-    debateRef.current = { id: newDebateId(), startedAt: now, endedAt: now, topic, side, me: mine, lines: [], comebacks: [], facts: [] };
+    debateRef.current = { id: newDebateId(), startedAt: now, endedAt: now, topic, side, me: mine, lines: [], comebacks: [], facts: [], pins: pins.map((p) => p.text) };
   };
   const saveHistory = useCallback(() => {
     const d = debateRef.current;
@@ -823,6 +872,26 @@ export default function Home() {
     }
     window.location.replace("/demo");
   }, []);
+
+  // ----- Pins: kept on this device until removed, and saved with each debate -----
+  const [pinsRaw, setPinsRaw] = useSaved("dc.pins", "[]");
+  const pins: Pin[] = (() => {
+    try {
+      return JSON.parse(pinsRaw);
+    } catch {
+      return [];
+    }
+  })();
+  const setPins = (list: Pin[]) => setPinsRaw(JSON.stringify(list.slice(0, 20)));
+  const samePin = (a: Pin, b: Pin) => a.text.replace(/\*\*/g, "") === b.text.replace(/\*\*/g, "");
+  const togglePin = (p: Pin) => (pins.some((x) => samePin(x, p)) ? setPins(pins.filter((x) => !samePin(x, p))) : setPins([p, ...pins]));
+  const pinCtx = { pins, toggle: togglePin };
+  useEffect(() => {
+    if (debateRef.current) debateRef.current.pins = pins.map((p) => p.text);
+  }, [pinsRaw]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Context sent with 👍 / 👎 so feedback can be grouped by topic and style.
+  const fbCtx = { topic, tone: prefs.tone, style: prefs.style };
 
   // ================= SCREENS =================
 
@@ -1016,6 +1085,7 @@ export default function Home() {
               <div>
                 <label>New comebacks every</label>
                 <select value={every} onChange={(e) => setEvery(e.target.value)}>
+                  <option value="5">5 seconds (Fast)</option>
                   <option value="10">10 seconds</option>
                   <option value="15">15 seconds</option>
                   <option value="20">20 seconds</option>
@@ -1118,6 +1188,14 @@ export default function Home() {
           <Group label="Tone" options={TONES} value={prefs.tone} help={TONE_HELP} best="Sharp" onPick={(tone) => setPref({ tone })} />
           <Group label="Comeback length" options={LENGTHS} value={prefs.length} best="Short" onPick={(length) => setPref({ length })} />
           <Group label="Style" options={STYLES} value={prefs.style} help={STYLE_HELP} best="Mix" onPick={(style) => setPref({ style })} />
+          <Group
+            label="Refresh speed"
+            options={SPEEDS}
+            value={every === "5" ? "Fast" : "Normal"}
+            help={{ Normal: "new comebacks and points about every 15 seconds", Fast: "about every 6 seconds while they talk" }}
+            best="Normal"
+            onPick={(v) => setEvery(v === "Fast" ? "5" : "15")}
+          />
           <div>
             <label>Language</label>
             <select value={prefs.language} onChange={(e) => setPref({ language: e.target.value })}>
@@ -1136,6 +1214,7 @@ export default function Home() {
 
   if (screen === "fact") {
     return (
+      <FeedbackProvider value={fbCtx}>
       <div className="wrap" style={{ maxWidth: 640 }}>
         <header>
           <button className="link" onClick={() => setScreen("setup")}>← Back</button>
@@ -1162,11 +1241,14 @@ export default function Home() {
           {usageLine}
         </div>
       </div>
+      </FeedbackProvider>
     );
   }
 
   // ----- LIVE -----
   return (
+    <FeedbackProvider value={fbCtx}>
+    <PinProvider value={pinCtx}>
     <div className="wrap live-wrap">
       <div className="livebar">
         <button className="topic link" style={{ textAlign: "left", color: "inherit" }} onClick={() => setEditing((e) => !e)}>
@@ -1288,11 +1370,23 @@ export default function Home() {
           {liveErr && <p className="error">{liveErr}</p>}
           {liveErr && /live hours|fair-use|paid plans/.test(liveErr) && me?.plan !== "premium" && upgradeBtn}
 
+          <PinnedStrip pins={pins} onRemove={(p) => setPins(pins.filter((x) => !samePin(x, p)))} onAdd={(text) => togglePin({ text, kind: "Mine" })} />
           {points.length > 0 && (
             <div className="points">
-              <div className="points-head"><span className="dot live" /> Your talking points</div>
+              <div className="points-head">
+                <span className="dot live" /> Your talking points
+                <button className="refresh" disabled={liveBusy} onClick={() => { lastSentRef.current = Date.now(); getComebacks(recentText(), true); }}>
+                  {liveBusy ? "…" : "↻ New"}
+                </button>
+              </div>
               <ol>
-                {points.map((pt, i) => <li key={i}><Rich text={pt} /></li>)}
+                {points.map((pt, i) => (
+                  <li key={pt}>
+                    <span className="pt-text"><Rich text={pt} /></span>
+                    <PinButton text={pt} kind="Talking point" compact />
+                    <Vote kind="point" text={pt.replace(/\*\*/g, "")} compact />
+                  </li>
+                ))}
               </ol>
             </div>
           )}
@@ -1391,5 +1485,7 @@ export default function Home() {
         </div>
       </div>
     </div>
+    </PinProvider>
+    </FeedbackProvider>
   );
 }

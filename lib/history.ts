@@ -24,6 +24,7 @@ export type Debate = {
   lines: HistLine[];
   comebacks: HistBatch[];
   facts: HistFact[];
+  pins?: string[];
 };
 
 const KEY = "dc.history";
@@ -107,6 +108,10 @@ export function debateAsText(d: Debate) {
       if (b.claim) out.push(`They said: ${b.claim}`);
       for (const c of b.items) out.push(`- [${c.kind}] ${c.text.replace(/\*\*/g, "")}`);
     }
+  }
+  if (d.pins?.length) {
+    out.push("", "PINNED");
+    for (const p of d.pins) out.push(`- ${p.replace(/\*\*/g, "")}`);
   }
   if (d.facts.length) {
     out.push("", "FACT CHECKS");

@@ -1,6 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import { type FbKind, Vote, useFeedbackOn, useSendFeedback } from "@/components/Feedback";
+import { PinButton, usePin } from "@/components/Pins";
 
 export type Fact = { claim: string; verdict: string; key?: string; date?: string; why: string; sources: { title: string; url: string; age?: string }[] };
 
@@ -42,16 +44,21 @@ export async function copyText(text: string) {
 }
 
 /** A comeback card: tap anywhere on it to copy. */
-export function CopyCard({ kind, text, small, best, alt, forceCopied }: { kind?: string; text: string; small?: boolean; best?: boolean; alt?: boolean; forceCopied?: boolean }) {
+export function CopyCard({ kind, text, small, best, alt, forceCopied, fb = "comeback", label }: { kind?: string; text: string; small?: boolean; best?: boolean; alt?: boolean; forceCopied?: boolean; fb?: FbKind; label?: string }) {
   const [done, setDone] = useState(false);
   const copied = done || forceCopied;
+  const voting = useFeedbackOn();
+  const pinning = usePin(text) !== null;
+  const send = useSendFeedback();
   return (
+    <div className={`cb-wrap ${voting ? "has-vote" : ""} ${pinning ? "has-pin" : ""}`}>
     <button
       className={`cb ${copied ? "copied" : ""} ${small ? "small" : ""} ${best ? "best" : ""} ${alt ? "alt" : ""}`}
       onClick={async () => {
         await copyText(plain(text));
         setDone(true);
         setTimeout(() => setDone(false), 1500);
+        send({ kind: fb, vote: "copy", text: plain(text), label: label ?? kind });
       }}
     >
       <span className="tap">{copied ? "Copied ✓" : "Tap to copy"}</span>
@@ -59,6 +66,11 @@ export function CopyCard({ kind, text, small, best, alt, forceCopied }: { kind?:
       {kind && <div className="kind">{alt ? `Backup · ${kind}` : kind}</div>}
       <div className="text"><Rich text={text} /></div>
     </button>
+    <span className="card-actions">
+      <PinButton text={text} kind={label ?? kind} />
+      <Vote kind={fb} text={plain(text)} label={label ?? kind} />
+    </span>
+    </div>
   );
 }
 
@@ -80,7 +92,7 @@ export function FactResult({ fact }: { fact: Fact }) {
         </div>
       )}
       {fact.claim && <p className="hint" style={{ marginTop: 0 }}>Claim: {fact.claim}</p>}
-      <CopyCard text={fact.why} small />
+      <CopyCard text={fact.why} small fb="fact" label={fact.verdict} />
       {fact.sources.length > 0 && (
         <div className="sources">
           {fact.sources.map((s) => (
