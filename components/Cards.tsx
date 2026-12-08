@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { type FbKind, Vote, useFeedbackOn, useSendFeedback } from "@/components/Feedback";
+import { PinButton, usePin } from "@/components/Pins";
 
 export type Fact = { claim: string; verdict: string; key?: string; date?: string; why: string; sources: { title: string; url: string; age?: string }[] };
 
@@ -47,9 +48,10 @@ export function CopyCard({ kind, text, small, best, alt, forceCopied, fb = "come
   const [done, setDone] = useState(false);
   const copied = done || forceCopied;
   const voting = useFeedbackOn();
+  const pinning = usePin(text) !== null;
   const send = useSendFeedback();
   return (
-    <div className={`cb-wrap ${voting ? "has-vote" : ""}`}>
+    <div className={`cb-wrap ${voting ? "has-vote" : ""} ${pinning ? "has-pin" : ""}`}>
     <button
       className={`cb ${copied ? "copied" : ""} ${small ? "small" : ""} ${best ? "best" : ""} ${alt ? "alt" : ""}`}
       onClick={async () => {
@@ -64,7 +66,10 @@ export function CopyCard({ kind, text, small, best, alt, forceCopied, fb = "come
       {kind && <div className="kind">{alt ? `Backup · ${kind}` : kind}</div>}
       <div className="text"><Rich text={text} /></div>
     </button>
-    <Vote kind={fb} text={plain(text)} label={label ?? kind} />
+    <span className="card-actions">
+      <PinButton text={text} kind={label ?? kind} />
+      <Vote kind={fb} text={plain(text)} label={label ?? kind} />
+    </span>
     </div>
   );
 }

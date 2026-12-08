@@ -5,6 +5,7 @@ import { SignInButton, SignUpButton, UserButton, useAuth } from "@clerk/nextjs";
 import Link from "next/link";
 import { CopyCard, FactResult, Rich, type Fact } from "@/components/Cards";
 import { FeedbackProvider, Vote } from "@/components/Feedback";
+import { type Pin, PinButton, PinProvider, PinnedStrip } from "@/components/Pins";
 import { DeepgramListener, type Segment } from "@/lib/deepgram";
 import { DEFAULT_PREFS, LANGUAGES, LENGTHS, STYLES, STYLE_HELP, TONES, TONE_HELP, type Prefs, cleanPrefs } from "@/lib/prefs";
 import { type Debate, newDebateId, saveDebate } from "@/lib/history";
@@ -675,7 +676,7 @@ export default function Home() {
   const startHistory = () => {
     if (debateRef.current) return;
     const now = Date.now();
-    debateRef.current = { id: newDebateId(), startedAt: now, endedAt: now, topic, side, me: mine, lines: [], comebacks: [], facts: [] };
+    debateRef.current = { id: newDebateId(), startedAt: now, endedAt: now, topic, side, me: mine, lines: [], comebacks: [], facts: [], pins: pins.map((p) => p.text) };
   };
   const saveHistory = useCallback(() => {
     const d = debateRef.current;
@@ -747,6 +748,23 @@ export default function Home() {
     }
     window.location.replace("/demo");
   }, []);
+
+  // ----- Pins: kept on this device until removed, and saved with each debate -----
+  const [pinsRaw, setPinsRaw] = useSaved("dc.pins", "[]");
+  const pins: Pin[] = (() => {
+    try {
+      return JSON.parse(pinsRaw);
+    } catch {
+      return [];
+    }
+  })();
+  const setPins = (list: Pin[]) => setPinsRaw(JSON.stringify(list.slice(0, 20)));
+  const samePin = (a: Pin, b: Pin) => a.text.replace(/\*\*/g, "") === b.text.replace(/\*\*/g, "");
+  const togglePin = (p: Pin) => (pins.some((x) => samePin(x, p)) ? setPins(pins.filter((x) => !samePin(x, p))) : setPins([p, ...pins]));
+  const pinCtx = { pins, toggle: togglePin };
+  useEffect(() => {
+    if (debateRef.current) debateRef.current.pins = pins.map((p) => p.text);
+  }, [pinsRaw]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Context sent with 👍 / 👎 so feedback can be grouped by topic and style.
   const fbCtx = { topic, tone: prefs.tone, style: prefs.style };
@@ -1066,6 +1084,7 @@ export default function Home() {
   // ----- LIVE -----
   return (
     <FeedbackProvider value={fbCtx}>
+    <PinProvider value={pinCtx}>
     <div className="wrap live-wrap">
       <div className="livebar">
         <button className="topic link" style={{ textAlign: "left", color: "inherit" }} onClick={() => setEditing((e) => !e)}>
@@ -1181,6 +1200,7 @@ export default function Home() {
           {liveErr && <p className="error">{liveErr}</p>}
           {liveErr && /live hours|fair-use|paid plans/.test(liveErr) && me?.plan !== "premium" && upgradeBtn}
 
+          <PinnedStrip pins={pins} onRemove={(p) => setPins(pins.filter((x) => !samePin(x, p)))} onAdd={(text) => togglePin({ text, kind: "Mine" })} />
           {points.length > 0 && (
             <div className="points">
               <div className="points-head">
@@ -1193,6 +1213,7 @@ export default function Home() {
                 {points.map((pt, i) => (
                   <li key={pt}>
                     <span className="pt-text"><Rich text={pt} /></span>
+                    <PinButton text={pt} kind="Talking point" compact />
                     <Vote kind="point" text={pt.replace(/\*\*/g, "")} compact />
                   </li>
                 ))}
@@ -1294,6 +1315,7 @@ export default function Home() {
         </div>
       </div>
     </div>
+    </PinProvider>
     </FeedbackProvider>
   );
 }
