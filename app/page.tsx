@@ -140,6 +140,7 @@ export default function Home() {
   const [switched, setSwitched] = useState<{ from: string; side: string } | null>(null);
   const dismissedRef = useRef(new Set<string>());
   const cutRef = useRef(0); // speech before this time is about an old subject: don't send it
+  const subjectGenRef = useRef(0); // goes up on every subject change; answers asked earlier are dropped
   const skipWarmupRef = useRef(false); // the New subject answer already brought fresh points
   const recent: { topic: string; side: string }[] = (() => {
     try {
@@ -158,6 +159,7 @@ export default function Home() {
     t = t.trim();
     if (!t || norm(t) === norm(topic)) return;
     cutRef.current = Date.now() - keepMs;
+    subjectGenRef.current++;
     const remembered = recent.find((r) => norm(r.topic) === norm(t))?.side;
     const list = [{ topic, side }, ...recent].filter((r, i, a) => r.topic && norm(r.topic) !== norm(t) && a.findIndex((x) => norm(x.topic) === norm(r.topic)) === i);
     setRecentRaw(JSON.stringify(list.slice(0, 6)));
@@ -329,11 +331,13 @@ export default function Home() {
     async (transcript: string, warmup = false, newSubject = false) => {
       if ((!transcript.trim() && !warmup) || busyRef.current) return;
       const askedIn = debateRef.current?.id; // results belong to the debate that asked
+      const gen = subjectGenRef.current;
       busyRef.current = true;
       if (transcript.trim()) setLiveBusy(true);
       setLiveErr("");
       try {
         const data = await api<{ comebacks: Comeback[]; claim?: string; points?: string[]; topic_now?: string }>("/api/comebacks", { transcript, topic, side, prefs, warmup, newSubject });
+        if (gen !== subjectGenRef.current) return; // the subject changed while this was running
         if (data.points?.length) {
           setPoints(data.points);
           setPointsAt(Date.now());
@@ -560,6 +564,7 @@ export default function Home() {
   const newSubjectRef = useRef(false);
   const newSubjectNow = () => {
     cutRef.current = Date.now() - 20_000;
+    subjectGenRef.current++; // answers still on their way are about the old subject
     lastSentRef.current = Date.now();
     setPoints([]);
     setBatches([]);
@@ -572,8 +577,9 @@ export default function Home() {
     }
     newSubjectRef.current = false;
     setNewSubjectWait("find");
-    const tryNow = (n = 0) => {
-      if (busyRef.current && n < 20) return void setTimeout(() => tryNow(n + 1), 400);
+    // Wait for any answer still running (it will be dropped), then ask about the new subject.
+    const tryNow = () => {
+      if (busyRef.current) return void setTimeout(tryNow, 300);
       getComebacks(text, false, true).finally(() => setNewSubjectWait(""));
     };
     tryNow();
@@ -591,7 +597,7 @@ export default function Home() {
 
   const comebacksNow = () => {
     lastSentRef.current = Date.now();
-    getComebacks(recentText() || linesRef.current.slice(-5).map((l) => l.text).join(" "));
+    getComebacks(recentText() || linesRef.current.filter((l) => l.t >= cutRef.current).slice(-5).map((l) => l.text).join(" "));
   };
 
   // ----- Fact check -----
@@ -627,7 +633,7 @@ export default function Home() {
   const factFromLive = () => {
     const text =
       recentText(30_000, true) ||
-      linesRef.current.filter((l) => meRef.current === null || l.speaker !== meRef.current).slice(-3).map((l) => l.text).join(" ");
+      linesRef.current.filter((l) => l.t >= cutRef.current && (meRef.current === null || l.speaker !== meRef.current)).slice(-3).map((l) => l.text).join(" ");
     if (!text) {
       setFactErr("Nothing heard yet to check.");
       return;
