@@ -4,7 +4,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "Debate Coach",
-  description: "Live AI comebacks and fact checks for TikTok debaters",
+  description: "Live AI comebacks and fact checks for live debaters on any platform",
 };
 
 export const viewport: Viewport = {

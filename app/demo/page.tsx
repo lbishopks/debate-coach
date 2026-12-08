@@ -11,7 +11,7 @@ const SIDE = "Capitalism works better";
 type Step = { at: number; caption?: string; line?: string; me?: boolean; do?: "points" | "thinking" | "comebacks" | "copy" | "checking" | "fact" | "end" };
 
 const SCRIPT: Step[] = [
-  { at: 0, caption: "You're live on TikTok. Debate Coach listens from a second phone or laptop." },
+  { at: 0, caption: "You're live in a debate. Debate Coach listens from a second phone or laptop." },
   { at: 800, do: "points" },
   { at: 1200, line: "Capitalism only helps the rich, that's the whole point of it." },
   { at: 4200, line: "Regular people work harder than ever and get nothing." },
