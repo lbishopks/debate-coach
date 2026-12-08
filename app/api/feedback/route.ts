@@ -1,6 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
-import { clip } from "@/lib/server";
+import { checkAccess, clip } from "@/lib/server";
 import { KINDS, REASONS, VOTES, type FeedbackEvent, feedbackSummary, saveFeedback, storeReady } from "@/lib/feedback";
 
 const oneOf = <T extends readonly string[]>(list: T, v: unknown): T[number] | null =>
@@ -8,6 +8,8 @@ const oneOf = <T extends readonly string[]>(list: T, v: unknown): T[number] | nu
 
 /** Records one 👍 / 👎 / copy / reason. Never blocks the app: always answers fast. */
 export async function POST(req: Request) {
+  const denied = checkAccess(req);
+  if (denied) return denied;
   const b = await req.json().catch(() => ({}));
   const kind = oneOf(KINDS, b.kind);
   const vote = b.vote === "reason" ? "reason" : oneOf(VOTES, b.vote);

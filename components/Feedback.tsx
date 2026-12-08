@@ -20,7 +20,7 @@ export function useSendFeedback() {
     try {
       fetch("/api/feedback", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "x-access-code": localStorage.getItem("dc.code") ?? "" },
         body: JSON.stringify({ ...ctx, ...body }),
         keepalive: true,
       }).catch(() => {});
