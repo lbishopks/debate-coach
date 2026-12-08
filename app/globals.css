@@ -462,3 +462,4 @@ textarea.beliefs { min-height: 70px; }
 .followup-pick { display: flex; flex-direction: column; gap: 6px; max-height: 38vh; overflow-y: auto; }
 .followup-arg { text-align: left; background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; font-size: 15px; line-height: 1.35; cursor: pointer; }
 .followup-arg:active { border-color: var(--accent2); }
+.cl-micnote { margin: 0 0 6px; font-size: 12px; }

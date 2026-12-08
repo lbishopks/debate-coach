@@ -489,6 +489,37 @@ export default function Home() {
 
   // Bumped on every stop, so a start still waiting on the network knows it was cancelled.
   const startGenRef = useRef(0);
+  // A Deepgram token kept ready, so a tap on the mic starts listening right away. Phones only allow
+  // the mic to start straight from a tap: waiting for the server first can make it silently fail.
+  const tokenRef = useRef<{ token: string; at: number } | null>(null);
+  // One audio context for the whole session, started on the first tap anywhere on the live screen.
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const warmAudio = () => {
+    let ctx = audioCtxRef.current;
+    if (!ctx || ctx.state === "closed") ctx = audioCtxRef.current = new AudioContext();
+    if (ctx.state !== "running") ctx.resume().catch(() => {});
+    return ctx;
+  };
+  const [micNote, setMicNote] = useState("");
+  const prefetchToken = async () => {
+    try {
+      const r = await fetch("/api/stt-token", { method: "POST" });
+      const d = await r.json();
+      if (d.token) {
+        tokenRef.current = { token: d.token, at: Date.now() };
+        setMicNote("");
+        return d.token as string;
+      }
+      if (r.status === 401 || r.status === 402) return null; // not signed in / no live plan: handled elsewhere
+      // The key can't make tokens (or the limit was hit): use the phone's own listening instead.
+      tokenRef.current = null;
+      setDgAvailable(false);
+      setMicNote(d.error ? `Using your browser's own listening (${d.error.replace(/\.$/, "")}).` : "");
+    } catch {
+      /* offline: try again on the next tap */
+    }
+    return null;
+  };
   const startListening = async () => {
     if (wantRef.current) return;
     const gen = startGenRef.current;
@@ -501,21 +532,27 @@ export default function Home() {
         return null;
       }
     };
-    // Create the audio context right away, while we still have the tap (iPhone needs this).
-    const audioCtx = dgAvailable ? new AudioContext() : null;
-    audioCtx?.resume().catch(() => {});
+    // Use the audio context unlocked by an earlier tap (iPhone needs a tap to start audio).
+    const audioCtx = dgAvailable ? warmAudio() : null;
     // If Deepgram is set up but not working, fall back to the browser's own listening.
     let firstToken: string | null = null;
-    if (dgAvailable) {
-      firstToken = await fetchToken();
+    const ready = tokenRef.current;
+    if (dgAvailable && ready && Date.now() - ready.at < 240_000) {
+      firstToken = ready.token; // no waiting: the tap still counts when the mic starts
+      tokenRef.current = null;
+      setTimeout(prefetchToken, 500); // have the next one ready
+    } else if (dgAvailable) {
+      firstToken = await prefetchToken();
+      tokenRef.current = null;
       if (!firstToken) {
         setDgAvailable(false);
-        audioCtx?.close().catch(() => {});
+        // The phone no longer counts this as a tap, so the browser's listening may not start now.
+        setLiveErr("Mic is switching to your browser's own listening. Tap 🎙 again.");
+        return;
       }
     }
     if (gen !== startGenRef.current) {
       // Stopped (e.g. the mic button was let go) while we were getting ready.
-      audioCtx?.close().catch(() => {});
       return;
     }
     if (dgAvailable && firstToken) {
@@ -554,7 +591,7 @@ export default function Home() {
     const rec = new SR();
     rec.continuous = true;
     rec.interimResults = true;
-    rec.lang = "en-US";
+    rec.lang = LANG_CODES[prefs.language] ?? "en-US";
     rec.onresult = (ev: Recognizer) => {
       let live = "";
       for (let i = ev.resultIndex; i < ev.results.length; i++) {
@@ -568,9 +605,13 @@ export default function Home() {
     };
     rec.onerror = (ev: Recognizer) => {
       if (ev.error === "not-allowed" || ev.error === "service-not-allowed") {
-        setLiveErr("Microphone blocked. Allow mic access for this site in your browser settings, then tap Start listening.");
+        setLiveErr("Microphone blocked. Allow mic access for this site in your browser settings, then tap 🎙 again.");
         wantRef.current = false;
         setListening(false);
+      } else if (ev.error === "audio-capture") {
+        setLiveErr("No microphone found. Check that no other app is using it, then tap 🎙 again.");
+      } else if (ev.error === "network") {
+        setLiveErr("Listening needs internet. Check your connection.");
       }
     };
     // Browsers stop listening every so often; restart while the user still wants it.
@@ -587,10 +628,27 @@ export default function Home() {
     wantRef.current = true;
     lastSentRef.current = Date.now();
     setLiveErr("");
-    rec.start();
+    try {
+      rec.start();
+    } catch {
+      wantRef.current = false;
+      setLiveErr("Couldn't start the mic. Tap 🎙 again.");
+      return;
+    }
     setListening(true);
     keepAwake();
   };
+
+  // Keep a mic token ready while on the live screen (each lasts 5 minutes).
+  useEffect(() => {
+    if (screen !== "live" || !dgAvailable || !me || me.limits.live <= 0) return;
+    if (!tokenRef.current) prefetchToken();
+    const id = setInterval(() => {
+      if (!wantRef.current) prefetchToken();
+    }, 230_000);
+    return () => clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [screen, dgAvailable, me?.limits.live]);
 
   const stopListening = () => {
     startGenRef.current++;
@@ -800,6 +858,7 @@ export default function Home() {
   const exchRef = useRef<{ t: number; me: string; reply: number; end: number; them: string }[]>([]); // used answer + their reply
   const recWasOnRef = useRef(false);
   const micDownAt = useRef(0);
+  const lockSince = useRef(0); // when a tap turned the mic on
   const micTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const chatRef = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -1610,34 +1669,44 @@ export default function Home() {
     );
   }
 
-  // Hold-to-listen mic. Ask mode: hold while they talk, let go for a kill shot; a quick tap keeps it on.
-  // Auto mode: the button just turns listening on and off.
-  const micDown = () => {
-    clearTimeout(micTimer.current);
-    if (auto || micLock) return;
-    micDownAt.current = Date.now();
-    if (!listening) startListening();
-  };
-  const micUp = () => {
-    if (auto) return void (listening ? stopListening() : startListening());
-    if (micLock) {
-      setMicLock(false);
-      stopListening();
-      return;
-    }
-    if (!micDownAt.current) return;
-    const held = Date.now() - micDownAt.current;
-    const since = micDownAt.current;
-    micDownAt.current = 0;
-    if (held < 350) return void setMicLock(true); // a tap: keep listening until tapped again
-    // Give the last words a moment to arrive, then stop and answer what was just said.
+  // Hold-to-listen mic. Ask mode: hold while they talk, let go for a kill shot; a quick tap keeps it on
+  // (tap again to stop and get the kill shot). Auto mode: the button just turns listening on and off.
+  // Phones only let the mic start from a finished tap (not the moment a finger touches), so with the
+  // browser's own listening on a touch screen the mic is tap-to-start, tap-to-stop.
+  const tapOnly = (e: React.PointerEvent) => !dgAvailable && e.pointerType !== "mouse";
+  const answerSince = (since: number) => {
     micTimer.current = setTimeout(() => {
       stopListening();
       setTimeout(() => {
         const mineNow = meRef.current;
         if (linesRef.current.some((l) => l.t >= since - 1000 && (mineNow === null || l.speaker !== mineNow))) comebacksNow();
       }, 400);
-    }, 900);
+    }, 900); // give the last words a moment to arrive
+  };
+  const micDown = (e: React.PointerEvent) => {
+    clearTimeout(micTimer.current);
+    if (auto || micLock) return;
+    micDownAt.current = Date.now();
+    if (!listening && !tapOnly(e)) startListening();
+  };
+  const micUp = (e: React.PointerEvent) => {
+    if (auto) return void (listening ? stopListening() : startListening());
+    if (micLock) {
+      setMicLock(false);
+      answerSince(lockSince.current);
+      return;
+    }
+    if (!micDownAt.current) return;
+    const held = Date.now() - micDownAt.current;
+    const since = micDownAt.current;
+    micDownAt.current = 0;
+    if (held < 350 || tapOnly(e)) {
+      // A tap: keep listening until tapped again.
+      if (!listening) startListening();
+      lockSince.current = since;
+      return void setMicLock(true);
+    }
+    answerSince(since);
   };
 
   // ----- Used an answer: ask what they said back, then answer that (keeps the debate going) -----
@@ -1780,7 +1849,7 @@ export default function Home() {
   return (
     <FeedbackProvider value={fbCtx}>
     <PinProvider value={pinCtx}>
-    <div className="cl-wrap">
+    <div className="cl-wrap" onClickCapture={() => { if (dgAvailable) warmAudio(); }} onTouchEndCapture={() => { if (dgAvailable) warmAudio(); }}>
       {bigOpen && (
         <div className="big-overlay" role="dialog" aria-label="Big answer">
           <BigAnswer s={big} onClose={() => setBigOpen(false)} onPopOut={popOut} />
@@ -2019,6 +2088,8 @@ export default function Home() {
 
       <footer className="cl-dock">
         {whoCard}
+        {!supported && <p className="hint cl-micnote">🎙 This browser can&apos;t listen. On iPhone use Safari (with Siri turned on), or type what they said.</p>}
+        {micNote && supported && <p className="hint cl-micnote">{micNote}</p>}
         {followUp && (
           <div className="followup" role="region" aria-label="What did they say back?">
             <div className="followup-head">
@@ -2078,13 +2149,13 @@ export default function Home() {
               className={`cl-mic ${listening ? "on" : ""} ${micLock ? "lock" : ""}`}
               onPointerDown={micDown}
               onPointerUp={micUp}
-              onPointerLeave={(e) => { if (e.buttons) micUp(); }}
-              onPointerCancel={micUp}
+              onPointerLeave={(e) => { if (e.buttons && !micLock) micUp(e); }}
+              onPointerCancel={(e) => { if (!micLock && listening) micUp(e); }}
               onContextMenu={(e) => e.preventDefault()}
               aria-label={auto ? (listening ? "Stop listening" : "Start listening") : "Hold to listen"}
             >
               🎙
-              <small>{auto ? (listening ? "On" : "Off") : micLock ? "On · tap" : listening ? "Listening" : "Hold"}</small>
+              <small>{auto ? (listening ? "On" : "Off") : micLock ? "On · tap" : listening ? "Listening" : dgAvailable ? "Hold" : "Tap"}</small>
             </button>
           )}
           <input value={ask} onChange={(e) => setAsk(e.target.value)} placeholder="Ask, or type your argument…" enterKeyHint="send" maxLength={600} />

@@ -33,6 +33,8 @@ class Pcm extends AudioWorkletProcessor {
 registerProcessor("pcm", Pcm);
 `;
 
+const withWorklet = new WeakSet<AudioContext>();
+
 export class DeepgramListener {
   private ws: WebSocket | null = null;
   private ctx: AudioContext | null = null;
@@ -43,6 +45,7 @@ export class DeepgramListener {
 
   constructor(private h: Handlers) {}
 
+
   async start(ctx: AudioContext) {
     this.wanted = true;
     this.stream = await navigator.mediaDevices.getUserMedia({
@@ -50,8 +53,12 @@ export class DeepgramListener {
     });
     this.ctx = ctx;
     await this.ctx.resume();
-    const url = URL.createObjectURL(new Blob([WORKLET], { type: "application/javascript" }));
-    await this.ctx.audioWorklet.addModule(url);
+    if (!withWorklet.has(this.ctx)) {
+      // The same audio context is reused between listens; the worklet can only be added once.
+      const url = URL.createObjectURL(new Blob([WORKLET], { type: "application/javascript" }));
+      await this.ctx.audioWorklet.addModule(url);
+      withWorklet.add(this.ctx);
+    }
     const src = this.ctx.createMediaStreamSource(this.stream);
     this.node = new AudioWorkletNode(this.ctx, "pcm");
     this.node.port.onmessage = (e) => {
@@ -132,7 +139,7 @@ export class DeepgramListener {
     }
     this.node?.disconnect();
     this.stream?.getTracks().forEach((t) => t.stop());
-    this.ctx?.close().catch(() => {});
+    // The audio context belongs to the page (kept so the next listen needs no new tap).
     this.ws = null;
     this.node = null;
     this.stream = null;

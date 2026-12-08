@@ -7,8 +7,9 @@ import { rateLimit } from "@/lib/store";
 export async function POST() {
   const who = await allow("live");
   if (who instanceof NextResponse) return who;
-  // A token is only needed to (re)connect, so a handful per hour is plenty.
-  if (!(await rateLimit(`stt:${who.uid}`, 15, 3600))) {
+  // A token is only needed to (re)connect. The live screen keeps one ready (refreshed every few
+  // minutes) so the mic starts instantly on a tap, and hold-to-listen connects often.
+  if (!(await rateLimit(`stt:${who.uid}`, 60, 3600))) {
     return NextResponse.json({ available: false, error: "Too many reconnects. Wait a minute." }, { status: 429 });
   }
   const key = process.env.DEEPGRAM_API_KEY;
@@ -17,7 +18,7 @@ export async function POST() {
     const res = await fetch("https://api.deepgram.com/v1/auth/grant", {
       method: "POST",
       headers: { Authorization: `Token ${key}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ ttl_seconds: 60 }),
+      body: JSON.stringify({ ttl_seconds: 300 }), // only needs to be valid when the connection opens
     });
     if (!res.ok) {
       console.error("Deepgram grant failed", res.status, await res.text().catch(() => ""));
