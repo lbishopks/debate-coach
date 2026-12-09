@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { SignInButton, SignUpButton, UserButton, useAuth, useClerk } from "@clerk/nextjs";
+import AcceptTerms from "@/components/AcceptTerms";
 import Link from "next/link";
 import { CopyCard, FactResult, Rich, ScorecardView, type ScorecardData, Sheet, SheetExport, copyText, plain, type Fact } from "@/components/Cards";
 import { FeedbackProvider, Vote } from "@/components/Feedback";
@@ -96,6 +97,20 @@ export default function Home() {
   const [planNote, setPlanNote] = useState("");
   const [billingBusy, setBillingBusy] = useState("");
   const [pickedPlan, setPickedPlan] = useState("");
+  // Terms of Service + Privacy Policy: must be accepted (again whenever they change) before anything else.
+  const [terms, setTerms] = useState<{ accepted: boolean; version: string } | null>(null);
+  const termsOk = terms?.accepted === true;
+  useEffect(() => {
+    if (!isSignedIn) {
+      setTerms(null);
+      return;
+    }
+    // If the check fails, show the accept screen anyway (fail closed); agreeing there retries.
+    fetch("/api/terms", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : { accepted: false, version: "" }))
+      .catch(() => ({ accepted: false, version: "" }))
+      .then((d) => setTerms({ accepted: d.accepted === true, version: d.version || "" }));
+  }, [isSignedIn]);
 
   // Coming back from Stripe with the browser's Back button restores the old page,
   // so clear "Opening…" or every plan button would stay locked.
@@ -248,6 +263,7 @@ export default function Home() {
       setMeInfo(null);
       return;
     }
+    if (!termsOk) return;
     const url = new URL(window.location.href);
     const back = url.searchParams.get("billing");
     if (back) window.history.replaceState(null, "", url.pathname);
@@ -276,7 +292,7 @@ export default function Home() {
     }
     (back === "done" ? api("/api/billing/sync").catch(() => {}) : Promise.resolve()).then(refreshMe);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isSignedIn, refreshMe]);
+  }, [isSignedIn, refreshMe, termsOk]);
 
   // ----- Bookmarked subjects (saved to the account; kept in this browser too for instant start) -----
   type Star = { topic: string; side: string };
@@ -1493,7 +1509,23 @@ export default function Home() {
           <p className="hint">Free includes 5 fact checks and 2 prep sheets a month. Live help is on Mid and Premium.</p>
         </div>
         <Link className="demo-tip" href="/demo" style={{ textAlign: "center", marginTop: 14 }}>▶ See how it works (30 seconds)</Link>
+        <p className="hint legal-links">
+          By creating an account you agree to our <a href="/terms">Terms of Service</a> and <a href="/privacy">Privacy Policy</a>.
+        </p>
       </div>
+    );
+  }
+
+  if (!terms) {
+    return <div className="wrap" style={{ maxWidth: 560 }}><p className="hint">Loading…</p></div>;
+  }
+  if (!termsOk) {
+    return (
+      <AcceptTerms
+        version={terms.version}
+        onDone={() => setTerms({ ...terms, accepted: true })}
+        onSignOut={() => clerk.signOut({ redirectUrl: "/" })}
+      />
     );
   }
 
@@ -1673,6 +1705,7 @@ export default function Home() {
         <p className="hint" style={{ textAlign: "center" }}>
           Name, email, password and photo are in My account.{" "}
           <button className="link" onClick={() => clerk.signOut({ redirectUrl: "/" })}>Log out</button>
+          <p className="hint legal-links"><a href="/terms">Terms of Service</a> · <a href="/privacy">Privacy Policy</a></p>
         </p>
       </div>
     );

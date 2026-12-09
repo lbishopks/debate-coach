@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import FeedbackView, { type FeedbackData } from "@/components/admin/FeedbackView";
+import LogsTab from "@/components/admin/LogsTab";
 
 type PlanId = "free" | "mid" | "premium";
 const PLAN_NAME: Record<PlanId, string> = { free: "Free", mid: "Mid", premium: "Premium" };
@@ -44,8 +45,8 @@ type UserPage = { users: User[]; total: number; page: number; perPage: number };
 
 type Switches = { paused: boolean; dailyLimit: number; dailyLimitIsCustom: boolean; defaultDailyLimit: number; log: { t: number; text: string }[] };
 
-type Tab = "overview" | "users" | "feedback" | "switches";
-const TABS: [Tab, string][] = [["overview", "Overview"], ["users", "Users"], ["feedback", "Feedback"], ["switches", "Switches"]];
+type Tab = "overview" | "users" | "logs" | "feedback" | "switches";
+const TABS: [Tab, string][] = [["overview", "Overview"], ["users", "Users"], ["logs", "Logs"], ["feedback", "Feedback"], ["switches", "Switches"]];
 
 const money = (n: number) => (n < 0 ? "−" : "") + "$" + Math.abs(n).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const day = (t: number) => new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
@@ -66,6 +67,7 @@ export default function AdminPage() {
   const [pw, setPw] = useState("");
   const [authed, setAuthed] = useState(false);
   const [tab, setTab] = useState<Tab>("overview");
+  const [logUid, setLogUid] = useState<string | undefined>(undefined);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -144,7 +146,8 @@ export default function AdminPage() {
         ))}
       </div>
       {tab === "overview" && <OverviewTab call={call} openUsers={() => go("users")} />}
-      {tab === "users" && <UsersTab call={call} />}
+      {tab === "users" && <UsersTab call={call} openLogs={(id) => { setLogUid(id); go("logs"); }} />}
+      {tab === "logs" && <LogsTab call={call} uid={logUid} />}
       {tab === "feedback" && <FeedbackTab call={call} />}
       {tab === "switches" && <SwitchesTab call={call} />}
     </div>
@@ -273,7 +276,7 @@ function flags(u: User) {
   return f;
 }
 
-function UsersTab({ call }: { call: Call }) {
+function UsersTab({ call, openLogs }: { call: Call; openLogs: (uid: string) => void }) {
   const [q, setQ] = useState("");
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(0);
@@ -327,14 +330,14 @@ function UsersTab({ call }: { call: Call }) {
           <button className="btn small" disabled={page + 1 >= pages || busy} onClick={() => setPage(page + 1)}>Older →</button>
         </div>
       )}
-      {open && <UserPanel u={open} call={call} onClose={() => setOpenId(null)} onDone={load} />}
+      {open && <UserPanel u={open} call={call} onClose={() => setOpenId(null)} onDone={load} openLogs={() => openLogs(open.id)} />}
       <PendingInvites call={call} version={invVersion} />
       {adding && <AddUserPanel call={call} onClose={() => setAdding(false)} onDone={() => setInvVersion((v) => v + 1)} />}
     </>
   );
 }
 
-function UserPanel({ u, call, onClose, onDone }: { u: User; call: Call; onClose: () => void; onDone: () => void }) {
+function UserPanel({ u, call, onClose, onDone, openLogs }: { u: User; call: Call; onClose: () => void; onDone: () => void; openLogs: () => void }) {
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
@@ -422,6 +425,7 @@ function UserPanel({ u, call, onClose, onDone }: { u: User; call: Call; onClose:
           ) : (
             <button className="btn small adm-danger" disabled={Boolean(busy)} onClick={() => setConfirm("disable")}>⛔ Turn off account</button>
           )}
+          <button className="btn small" onClick={openLogs}>📜 See their debate logs</button>
           {u.stripeUrl && <a className="btn small" href={u.stripeUrl} target="_blank" rel="noreferrer">Open in Stripe ↗</a>}
         </div>
         {msg && <p className="adm-ok">✓ {msg}</p>}
