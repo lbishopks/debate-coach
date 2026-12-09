@@ -1,12 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { SignInButton, SignUpButton, UserButton, useAuth, useClerk } from "@clerk/nextjs";
+import { UserButton, useAuth, useClerk } from "@clerk/nextjs";
 import Link from "next/link";
 import { CopyCard, FactResult, Rich, ScorecardView, type ScorecardData, Sheet, SheetExport, copyText, plain, type Fact } from "@/components/Cards";
 import { FeedbackProvider, Vote } from "@/components/Feedback";
 import { BigAnswer, CHANNEL, type BigState, liveParse } from "@/components/BigAnswer";
 import { type Pin, PinButton, PinProvider, PinnedStrip } from "@/components/Pins";
+import { Landing } from "@/components/Landing";
 import { HowItWorks } from "@/components/HowItWorks";
 import { DeepgramListener, type Segment } from "@/lib/deepgram";
 import { BELIEFS_MAX, DEFAULT_PREFS, LANGUAGES, LENGTHS, STYLES, STYLE_HELP, TONES, TONE_HELP, type Prefs, cleanPrefs } from "@/lib/prefs";
@@ -1401,9 +1402,10 @@ export default function Home() {
     };
   }, [saveHistory]);
 
-  // First visit: show the 30-second demo before anything else.
+  // First visit after signing up: show "How it works" before anything else.
   const [showDemoTip, setShowDemoTip] = useState(false);
   useEffect(() => {
+    if (!isLoaded || !isSignedIn) return; // signed-out visitors see the front page instead
     if (localStorage.getItem("dc.seenDemo")) return;
     // Invited people arriving from sign-up go straight to their plan; offer the demo instead.
     if (new URLSearchParams(window.location.search).get("welcome") || sessionStorage.getItem("dc.welcome")) {
@@ -1415,7 +1417,7 @@ export default function Home() {
       return;
     }
     window.location.replace("/demo");
-  }, []);
+  }, [isLoaded, isSignedIn]);
 
   // ----- Pins: kept on this device until removed, and saved with each debate -----
   const [pinsRaw, setPinsRaw] = useSaved("dc.pins", "[]");
@@ -1473,29 +1475,8 @@ export default function Home() {
     return <div className="wrap" style={{ maxWidth: 560 }}><p className="hint">Loading…</p></div>;
   }
 
-  if (!isSignedIn) {
-    return (
-      <div className="wrap" style={{ maxWidth: 560 }}>
-        <header>
-          <div className="logo">Debate<span>Coach</span></div>
-        </header>
-        <h1 className="screen-title">Win your live debates</h1>
-        <p className="sub">
-          Live comebacks while you debate, instant fact checks with sources, and prep sheets before you go live. Works for TikTok, YouTube, Twitch, X Spaces, Discord, podcasts or in person.
-        </p>
-        <div className="card stack">
-          <SignUpButton mode="modal">
-            <button className="btn big primary">Create a free account</button>
-          </SignUpButton>
-          <SignInButton mode="modal">
-            <button className="btn big">Log in</button>
-          </SignInButton>
-          <p className="hint">Free includes 5 fact checks and 2 prep sheets a month. Live help is on Mid and Premium.</p>
-        </div>
-        <Link className="demo-tip" href="/demo" style={{ textAlign: "center", marginTop: 14 }}>▶ See how it works (30 seconds)</Link>
-      </div>
-    );
-  }
+  // Not signed in: show the public front page with sign up / log in.
+  if (!isSignedIn) return <Landing />;
 
   if (screen === "plans") {
     return (

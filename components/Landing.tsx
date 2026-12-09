@@ -1,0 +1,164 @@
+"use client";
+
+import Link from "next/link";
+import { SignInButton, SignUpButton } from "@clerk/nextjs";
+import { PLANS, type PlanId } from "@/lib/plans";
+import { Rich } from "@/components/Cards";
+import "./landing.css";
+
+// The public front page. People who aren't signed in see only this.
+// After they sign up, the app opens and shows "How it works" once.
+
+const COMPANY = "Corporate Property Management LLC";
+
+// What each plan includes, in plain words. Numbers come from lib/plans.ts.
+function perks(id: PlanId): string[] {
+  const p = PLANS[id];
+  const hrs = p.limits.live / 60;
+  const out: string[] = [];
+  out.push(hrs > 0 ? `${hrs} hours of live help a month` : "No live help (upgrade any time)");
+  out.push(`${p.limits.fact} fact checks with sources`);
+  out.push(`${p.limits.prep} prep sheets`);
+  out.push(`Keeps your last ${p.keepHistory} debates`);
+  if (id !== "free") out.push("Comebacks, kill shots, fallacy spotter, scorecard");
+  return out;
+}
+
+const price = (id: PlanId) => (PLANS[id].priceCents === 0 ? "$0" : `$${(PLANS[id].priceCents / 100).toFixed(2).replace(/\.00$/, "")}`);
+
+// After signing up for a paid plan, the app sends them straight to checkout for it.
+const afterSignUp = (id: PlanId) => (id === "free" ? "/" : `/?welcome=1&plan=${id}`);
+
+function SignUpCta({ label = "Create a free account", plan = "free" as PlanId, className = "btn big primary" }) {
+  return (
+    <SignUpButton mode="modal" forceRedirectUrl={afterSignUp(plan)} signInForceRedirectUrl="/">
+      <button className={className}>{label}</button>
+    </SignUpButton>
+  );
+}
+
+function LogIn({ className = "btn" }: { className?: string }) {
+  return (
+    <SignInButton mode="modal" forceRedirectUrl="/" signUpForceRedirectUrl="/">
+      <button className={className}>Log in</button>
+    </SignInButton>
+  );
+}
+
+const ARGS = ["Capitalism only helps the rich", "Workers get nothing", "Look at the Nordic countries", "Healthcare should be free"];
+
+const FEATURES: { icon: string; title: string; text: string }[] = [
+  { icon: "🎯", title: "The line to say, in seconds", text: "Tap what your opponent just said. You get one strong answer to read out, plus a question that corners them." },
+  { icon: "🔎", title: "Fact checks with sources", text: "Check a claim mid-debate and get a clear verdict, the key number and the links to back it up." },
+  { icon: "📝", title: "Prep sheets before you go live", text: "Their best arguments, your best answers, and the facts to have ready, on one page." },
+  { icon: "🧠", title: "Spots their weak points", text: "Calls out fallacies and contradictions as they happen, so you can pounce." },
+  { icon: "🎙", title: "Listens if you want it to", text: "Hold the mic button while they talk, or just tap. You stay in control." },
+  { icon: "📊", title: "Scorecard after every debate", text: "See who won each point and what to sharpen next time. Your debates are saved to your account." },
+];
+
+export function Landing() {
+  return (
+    <div className="lp">
+      <nav className="lp-nav">
+        <div className="logo">Debate<span>Coach</span></div>
+        <div className="lp-nav-btns">
+          <LogIn className="btn small" />
+          <SignUpCta label="Sign up" className="btn small primary" />
+        </div>
+      </nav>
+
+      <section className="lp-hero">
+        <div className="lp-hero-text">
+          <p className="lp-kicker">AI debate coach for live debates</p>
+          <h1>Win your debates. <span>Fast.</span></h1>
+          <p className="lp-lead">
+            Debate Coach gives you the comeback, the fact check and the question that corners them, in seconds, while you&apos;re live.
+          </p>
+          <div className="lp-cta">
+            <SignUpCta />
+            <LogIn className="btn big" />
+          </div>
+          <p className="hint">Free plan, no card needed. Works for TikTok, YouTube, Twitch, X Spaces, Discord, podcasts or in person.</p>
+        </div>
+
+        <div className="lp-phone" aria-label="Example of the live screen">
+          <p className="tf-q" style={{ fontSize: 15 }}>What did they just say? <span>Tap it.</span></p>
+          <div className="lp-grid">
+            {ARGS.map((a, i) => (
+              <span key={a} className={`tf-arg ${i === 0 ? "hw-picked" : ""}`}>{a}</span>
+            ))}
+          </div>
+          <span className="tf-kill">
+            <span className="tf-kill-tag">🎯 SAY THIS · tap to copy</span>
+            <span className="tf-kill-text" style={{ fontSize: 19 }}>
+              <Rich text="**Extreme poverty** fell from 36% to under 10% as markets opened up. That's not only the rich." />
+            </span>
+          </span>
+          <span className="tf-corner" style={{ fontSize: 15 }}>
+            <span className="tf-corner-tag">❓ CORNER THEM</span>
+            Which country got rich without markets?
+          </span>
+        </div>
+      </section>
+
+      <section className="lp-section">
+        <h2>How it works</h2>
+        <ol className="lp-steps">
+          <li><b>Pick your topic and side.</b> Keep Debate Coach open on a second phone, tablet or laptop.</li>
+          <li><b>Tap what they just said.</b> Or type it, or hold the mic while they talk.</li>
+          <li><b>Say the 🎯 line.</b> Read it out or copy it. Then tap what they said back, and keep going.</li>
+        </ol>
+      </section>
+
+      <section className="lp-section">
+        <h2>Everything you need to win the exchange</h2>
+        <div className="lp-features">
+          {FEATURES.map((f) => (
+            <div key={f.title} className="lp-feature">
+              <div className="lp-icon">{f.icon}</div>
+              <b>{f.title}</b>
+              <p>{f.text}</p>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <section className="lp-section" id="pricing">
+        <h2>Pricing</h2>
+        <p className="sub">Start free. Upgrade when you&apos;re ready to go live. Cancel any time.</p>
+        <div className="lp-plans">
+          {(["free", "mid", "premium"] as PlanId[]).map((id) => (
+            <div key={id} className={`lp-plan ${id === "mid" ? "lp-plan-hot" : ""}`}>
+              {id === "mid" && <span className="lp-tag">Most popular</span>}
+              <b className="lp-plan-name">{PLANS[id].name}</b>
+              <div className="lp-price">{price(id)}<span>/month</span></div>
+              <p className="hint">{PLANS[id].blurb}</p>
+              <ul>
+                {perks(id).map((t) => <li key={t}>{t}</li>)}
+              </ul>
+              <SignUpCta
+                plan={id}
+                label={id === "free" ? "Start free" : `Get ${PLANS[id].name}`}
+                className={`btn ${id === "mid" ? "primary" : ""} lp-plan-btn`}
+              />
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <section className="lp-final">
+        <h2>Ready for your next debate?</h2>
+        <div className="lp-cta">
+          <SignUpCta />
+          <LogIn className="btn big" />
+        </div>
+      </section>
+
+      <footer className="lp-foot">
+        <span>© {new Date().getFullYear()} {COMPANY}</span>
+        <Link href="/terms">Terms of Service</Link>
+        <Link href="/privacy">Privacy Policy</Link>
+      </footer>
+    </div>
+  );
+}
