@@ -1,6 +1,6 @@
-import { timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 import { clip } from "@/lib/server";
+import { requireAdmin } from "@/lib/admin";
 import { whoIs } from "@/lib/guard";
 import { rateLimit } from "@/lib/store";
 import { KINDS, REASONS, VOTES, type FeedbackEvent, feedbackSummary, saveFeedback, storeReady } from "@/lib/feedback";
@@ -46,13 +46,10 @@ export async function POST(req: Request) {
   }
 }
 
-/** Summary for the private feedback page. Needs the ADMIN_PASSWORD set in Vercel. */
+/** Summary for the private feedback page / control panel. Needs the ADMIN_PASSWORD set in Vercel. */
 export async function GET(req: Request) {
-  const pw = process.env.ADMIN_PASSWORD;
-  if (!pw) return NextResponse.json({ error: "Set ADMIN_PASSWORD in Vercel first." }, { status: 503 });
-  const given = Buffer.from(req.headers.get("x-admin-password") ?? "");
-  const want = Buffer.from(pw);
-  if (given.length !== want.length || !timingSafeEqual(given, want)) return NextResponse.json({ error: "Wrong password." }, { status: 401 });
+  const no = await requireAdmin(req);
+  if (no) return no;
   if (!storeReady()) return NextResponse.json({ error: "Storage isn't connected yet (Upstash Redis in Vercel)." }, { status: 503 });
   try {
     return NextResponse.json(await feedbackSummary());

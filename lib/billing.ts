@@ -2,6 +2,7 @@
 // No webhook to set up: the app asks Stripe for a user's plan and remembers the answer for an hour.
 import Stripe from "stripe";
 import { PAID, PLANS, lookupKey, type PlanId } from "@/lib/plans";
+import { planOverride } from "@/lib/flags";
 import { redis } from "@/lib/store";
 
 let client: Stripe | null = null;
@@ -33,6 +34,9 @@ export async function getOrCreateCustomer(uid: string, email?: string) {
 
 /** The user's current plan. Cached for an hour; `fresh` asks Stripe again. */
 export async function getPlan(uid: string, fresh = false): Promise<PlanId> {
+  // A plan the owner gave this user in the control panel wins over Stripe.
+  const gifted = await planOverride(uid).catch(() => null);
+  if (gifted) return gifted;
   if (!billingReady()) return "free";
   const r = redis();
   if (!fresh) {
