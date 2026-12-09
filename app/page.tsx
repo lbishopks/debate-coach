@@ -105,10 +105,11 @@ export default function Home() {
       setTerms(null);
       return;
     }
+    // If the check fails, show the accept screen anyway (fail closed); agreeing there retries.
     fetch("/api/terms", { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : { accepted: true, version: "" }))
-      .catch(() => ({ accepted: true, version: "" }))
-      .then((d) => setTerms({ accepted: d.accepted !== false, version: d.version ?? "" }));
+      .then((r) => (r.ok ? r.json() : { accepted: false, version: "" }))
+      .catch(() => ({ accepted: false, version: "" }))
+      .then((d) => setTerms({ accepted: d.accepted === true, version: d.version || "" }));
   }, [isSignedIn]);
 
   // Coming back from Stripe with the browser's Back button restores the old page,

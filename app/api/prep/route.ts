@@ -53,6 +53,7 @@ export async function POST(req: Request) {
     });
     await addCost(who.uid, costOf(res.model, res.usage)).catch(console.error);
     if (res.stop_reason === "refusal") {
+      await logAi(who.uid, "prep", { topic, side, notes }, `(no answer: ${res.stop_reason})`);
       await refund(who.uid, "prep").catch(console.error);
       return NextResponse.json({ error: "The AI couldn't prepare that topic." }, { status: 422 });
     }

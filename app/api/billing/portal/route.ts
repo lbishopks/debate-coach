@@ -4,7 +4,7 @@ import { setupError, whoIs } from "@/lib/guard";
 
 // Opens Stripe's page where people change plan, update their card, see receipts or cancel.
 export async function POST(req: Request) {
-  const who = await whoIs();
+  const who = await whoIs({ terms: false });
   if (who instanceof NextResponse) return who;
   try {
     const customer = await getCustomerId(who.uid);

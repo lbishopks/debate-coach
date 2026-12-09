@@ -52,6 +52,7 @@ export async function POST(req: Request) {
     });
     await addCost(who.uid, costOf(res.model, res.usage)).catch(console.error);
     if (res.stop_reason === "refusal" || !res.parsed_output) {
+      await logAi(who.uid, "scorecard", { topic, side, transcript }, `(no answer: ${res.stop_reason})`);
       return NextResponse.json({ error: "Couldn't score that debate." }, { status: 422 });
     }
     const c = res.parsed_output;

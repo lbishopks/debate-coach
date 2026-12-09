@@ -21,7 +21,7 @@ export async function POST(req: Request) {
   const { userId } = await auth();
   if (!userId) return NextResponse.json({ error: "Please log in first.", needLogin: true }, { status: 401 });
   const body = await req.json().catch(() => ({}));
-  if (body.agree !== true || body.version !== TERMS_VERSION) {
+  if (body.agree !== true || (body.version && body.version !== TERMS_VERSION)) {
     return NextResponse.json({ error: "Please tick the box to agree." }, { status: 400 });
   }
   try {

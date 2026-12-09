@@ -90,6 +90,7 @@ export async function POST(req: Request) {
     });
     await addCost(who.uid, costOf(res.model, res.usage)).catch(console.error);
     if (res.stop_reason === "refusal" || !res.parsed_output) {
+      await logAi(who.uid, "playbook", { topic, side, after }, `(no answer: ${res.stop_reason})`);
       return NextResponse.json({ error: "Couldn't make a playbook for that topic." }, { status: 422 });
     }
     const items: PlaybookItem[] = res.parsed_output.items.slice(0, after ? 4 : 8).map((i) => ({

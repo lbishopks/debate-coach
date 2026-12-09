@@ -20,12 +20,18 @@ export type Who = { uid: string; plan: Plan };
 const deny = (error: string, status: number, extra: object = {}) =>
   NextResponse.json({ error, ...extra }, { status });
 
-/** Signed-in user and plan, or an error response. */
-export async function whoIs(): Promise<Who | NextResponse> {
+/**
+ * Signed-in user and plan, or an error response. Users must have accepted the current Terms and
+ * Privacy Policy, except where `terms: false` (billing pages, so anyone can still cancel).
+ */
+export async function whoIs(opts: { terms?: boolean } = {}): Promise<Who | NextResponse> {
   const { userId } = await auth();
   if (!userId) return deny("Please log in first.", 401, { needLogin: true });
   try {
     if (await isDisabled(userId)) return deny("This account has been turned off. Contact support if you think this is a mistake.", 403);
+    if (opts.terms !== false && !(await acceptedTerms(userId))) {
+      return deny("Please accept the Terms of Service and Privacy Policy first. Open the app's home page to see them.", 403, { needTerms: true });
+    }
     return { uid: userId, plan: PLANS[await getPlan(userId)] };
   } catch (err) {
     return setupError(err);
@@ -51,9 +57,6 @@ export async function allow(m: Meter, opts: { chargeTime?: boolean } = {}): Prom
   if (who instanceof NextResponse) return who;
   const { uid, plan } = who;
   try {
-    if (!(await acceptedTerms(uid))) {
-      return deny("Please accept the Terms of Service and Privacy Policy first. Reload the app to see them.", 403, { needTerms: true });
-    }
     const limit = plan.limits[m];
     if (limit <= 0) {
       return deny(`${WHAT[m][0].toUpperCase() + WHAT[m].slice(1)} is on the paid plans. Upgrade to use it.`, 402, { upgrade: true });
