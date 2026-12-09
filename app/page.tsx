@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { SignInButton, SignUpButton, UserButton, useAuth, useClerk } from "@clerk/nextjs";
 import Link from "next/link";
+import { SourceCheckButton, looksLikeUrl, type SourceInput } from "@/components/SourceCheck";
 import { CopyCard, FactResult, Rich, ScorecardView, type ScorecardData, Sheet, SheetExport, copyText, plain, type Fact } from "@/components/Cards";
 import { FeedbackProvider, Vote } from "@/components/Feedback";
 import { BigAnswer, CHANNEL, type BigState, liveParse } from "@/components/BigAnswer";
@@ -889,6 +890,47 @@ export default function Home() {
     }
   };
 
+  // ----- Check a link or file (PDF / Word) -----
+  const [srcBusy, setSrcBusy] = useState("");
+  const runSource = async (input: SourceInput) => {
+    setSrcBusy(input.file ? input.file.name : input.url || "link");
+    setFactErr("");
+    setFactUpgrade(false);
+    setFact(null);
+    const askedIn = screen === "live" ? debateRef.current?.id : undefined;
+    try {
+      const form = new FormData();
+      if (input.file) form.append("file", input.file);
+      if (input.url) form.append("url", input.url);
+      form.append("topic", topic);
+      form.append("side", side);
+      form.append("prefs", JSON.stringify(prefs));
+      const res = await fetch("/api/checksource", { method: "POST", body: form });
+      const data = await res.json().catch(() => ({ error: res.status === 413 ? `That file is too big.` : "Bad response from server." }));
+      if (!res.ok) throw new ApiError(data.error || "Request failed.", Boolean(data.upgrade));
+      setDemo(Boolean(data.demo));
+      const src = data.src as NonNullable<Fact["src"]>;
+      const f: Fact = {
+        claim: `${src.kind === "link" ? "🔗" : "📄"} ${src.name}${src.summary ? `: ${src.summary}` : ""}`,
+        verdict: `${src.reliability} RELIABILITY`,
+        key: src.bias || undefined,
+        why: [src.comeback, ...src.claims.map((c) => `${c.verdict}: ${c.text}`)].filter(Boolean).join("\n"),
+        sources: data.sources ?? [],
+        src,
+        url: data.url,
+      };
+      if (askedIn) ownerRef.current.set(f, askedIn);
+      else saveSingle("fact", f.claim, { facts: [{ t: Date.now(), claim: f.claim, verdict: f.verdict, key: f.key, why: f.why, sources: f.sources }] });
+      setFact(f);
+    } catch (e) {
+      setFactErr((e as Error).message);
+      setFactUpgrade(e instanceof ApiError && e.upgrade);
+    } finally {
+      setSrcBusy("");
+      refreshMe();
+    }
+  };
+
   // ----- Quick question (live screen) -----
   type AskKind = "question" | "argument";
   type AskAnswer = { id: number; kind: AskKind; question: string; answer: string; points: string[]; date: string; sources: { title: string; url: string; age?: string }[]; demo?: boolean };
@@ -958,7 +1000,7 @@ export default function Home() {
     // Only follow new answers when the user is already at the bottom, so reading older ones isn't interrupted.
     const el = chatRef.current;
     if (el && chatStickRef.current) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-  }, [askLog.length, batches.length, factLog.length, youLog.length, usedLog.length, big?.text, liveBusy, factBusy]);
+  }, [askLog.length, batches.length, factLog.length, youLog.length, usedLog.length, big?.text, liveBusy, factBusy, srcBusy]);
 
   const popAliveRef = useRef(0); // last ping from a pop-out window
   const bigRef = useRef<BigState | null>(null);
@@ -1811,6 +1853,10 @@ export default function Home() {
           <button className="btn teal big" disabled={factBusy || !claim.trim()} onClick={() => { stopDictation(); runFact(claim); }}>
             {factBusy ? "Checking…" : "Check it"}
           </button>
+          <div className="src-inline">
+            <SourceCheckButton busy={!!srcBusy} onCheck={runSource} />
+            <span>{srcBusy ? `Reading ${srcBusy.slice(0, 40)}…` : "Or check a website link, PDF or Word file"}</span>
+          </div>
           {factErr && <div className="error">{factErr}</div>}
           {factUpgrade && upgradeBtn}
           {fact && <div style={{ marginTop: 6 }}><FactResult fact={fact} /></div>}
@@ -2284,7 +2330,7 @@ export default function Home() {
           if (c.type === "coach") return <div key={`c${c.b.id}`} className="cl-msg ai">{coachCard(c.b, c.b === latest)}</div>;
           return (
             <div key={`f${c.t}-${i}`} className="cl-msg ai">
-              <div className="cl-label">✓ Fact check</div>
+              <div className="cl-label">{c.f.src ? "📎 Source check" : "✓ Fact check"}</div>
               <FactResult fact={c.f} />
             </div>
           );
@@ -2304,6 +2350,7 @@ export default function Home() {
         )}
         {liveBusy && <p className="thinking cl-msg"><span className="dot live" /> Getting your kill shot…</p>}
         {factBusy && <p className="thinking cl-msg"><span className="dot live" /> Checking what they said…</p>}
+        {srcBusy && <p className="thinking cl-msg"><span className="dot live" /> Reading {srcBusy.length > 40 ? srcBusy.slice(0, 40) + "…" : srcBusy} and checking it…</p>}
           </div>
         ) : view === "card" && card ? (
           <div className="tf-card">
@@ -2432,12 +2479,14 @@ export default function Home() {
               <small>{auto ? (listening ? "On" : "Off") : micLock ? "On · tap" : listening ? "Listening" : dgAvailable ? "Hold" : "Tap"}</small>
             </button>
           )}
+          <SourceCheckButton busy={!!srcBusy} onCheck={(x) => { setView("log"); runSource(x); }} />
           <input value={ask} onChange={(e) => setAsk(e.target.value)} placeholder={view === "card" || view === "next" ? "What did they say back?" : "Something new? Type what they said…"} enterKeyHint="send" maxLength={600} />
           <button className="cl-send" disabled={rebutBusy || !ask.trim()} aria-label="Get my answer">{rebutBusy ? "…" : "➤"}</button>
         </form>
         {ask.trim() && (
           <div className="tf-also">
             <span>Or:</span>
+            {looksLikeUrl(ask) && <button disabled={!!srcBusy} onClick={() => { setView("log"); runSource({ url: ask.trim() }); setAsk(""); }}>🔗 Check this link</button>}
             <button disabled={!!askBusy} onClick={() => { setView("log"); askNow("question"); }}>❓ Ask this</button>
             <button disabled={!!askBusy} onClick={() => { setView("log"); askNow("argument"); }}>💪 Make my point stronger</button>
             <button disabled={factBusy} onClick={() => { setView("log"); setClaim(ask.trim()); runFact(ask.trim()); setAsk(""); }}>✓ Fact check</button>
