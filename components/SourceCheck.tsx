@@ -27,7 +27,7 @@ async function prepImage(f: File): Promise<File> {
   }
 }
 
-export const looksLikeUrl = (t: string) => /^(https?:\/\/)?([a-z0-9-]+\.)+[a-z]{2,}(\/\S*)?$/i.test(t.trim());
+export const looksLikeUrl = (t: string) => /^(https?:\/\/)?([a-z0-9-]+\.)+[a-z]{2,}(:\d+)?([/?#]\S*)?$/i.test(t.trim());
 
 /**
  * The 📎 button next to the live chat box. Opens a small sheet: paste a link, or pick a PDF / Word file.
