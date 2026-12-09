@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { logAi } from "@/lib/audit";
 import { z } from "zod";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { cleanPrefs, comebackStyleText } from "@/lib/prefs";
@@ -110,9 +111,11 @@ export async function POST(req: Request) {
     });
     await addCost(who.uid, costOf(res.model, res.usage)).catch(console.error);
     if (res.stop_reason === "refusal" || !res.parsed_output) {
+      await logAi(who.uid, "comebacks", { topic, side, newSubject, transcript }, `(no answer: ${res.stop_reason})`);
       return NextResponse.json({ error: "The AI couldn't answer that one. Try again." }, { status: 422 });
     }
     const o = res.parsed_output;
+    await logAi(who.uid, "comebacks", { topic, side, newSubject, transcript }, o);
     return NextResponse.json({
       comebacks: res.parsed_output.comebacks.slice(0, 3),
       claim: res.parsed_output.claim,

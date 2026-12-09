@@ -154,6 +154,10 @@ export function Landing() {
         </div>
       </section>
 
+      <p className="hint lp-legal">
+        By creating an account you agree to our <Link href="/terms">Terms of Service</Link> and <Link href="/privacy">Privacy Policy</Link>.
+      </p>
+
       <footer className="lp-foot">
         <span>© {new Date().getFullYear()} {COMPANY}</span>
         <Link href="/terms">Terms of Service</Link>

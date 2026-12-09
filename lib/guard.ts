@@ -3,6 +3,7 @@ import { auth } from "@clerk/nextjs/server";
 import { NextResponse } from "next/server";
 import { getPlan } from "@/lib/billing";
 import { isDisabled, switches } from "@/lib/flags";
+import { acceptedTerms } from "@/lib/legal";
 import { COMEBACKS_PER_MINUTE, PLANS, type Meter, type Plan } from "@/lib/plans";
 import { headers } from "next/headers";
 import { addCost, chargeLive, consume, freeUseByIp, getUsage, rateLimit, spentToday } from "@/lib/store";
@@ -19,12 +20,18 @@ export type Who = { uid: string; plan: Plan };
 const deny = (error: string, status: number, extra: object = {}) =>
   NextResponse.json({ error, ...extra }, { status });
 
-/** Signed-in user and plan, or an error response. */
-export async function whoIs(): Promise<Who | NextResponse> {
+/**
+ * Signed-in user and plan, or an error response. Users must have accepted the current Terms and
+ * Privacy Policy, except where `terms: false` (billing pages, so anyone can still cancel).
+ */
+export async function whoIs(opts: { terms?: boolean } = {}): Promise<Who | NextResponse> {
   const { userId } = await auth();
   if (!userId) return deny("Please log in first.", 401, { needLogin: true });
   try {
     if (await isDisabled(userId)) return deny("This account has been turned off. Contact support if you think this is a mistake.", 403);
+    if (opts.terms !== false && !(await acceptedTerms(userId))) {
+      return deny("Please accept the Terms of Service and Privacy Policy first. Open the app's home page to see them.", 403, { needTerms: true });
+    }
     return { uid: userId, plan: PLANS[await getPlan(userId)] };
   } catch (err) {
     return setupError(err);

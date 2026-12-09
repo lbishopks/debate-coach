@@ -52,3 +52,5 @@
   border-top: 1px solid var(--line); margin-top: 36px; padding-top: 18px; }
 .lp-foot a { color: var(--muted); }
 .lp-foot a:hover { color: var(--text); }
+.lp-legal { text-align: center; margin: 18px 0 0; }
+.lp-legal a { color: var(--muted); }
