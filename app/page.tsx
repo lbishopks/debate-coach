@@ -1885,7 +1885,7 @@ export default function Home() {
     const text = (raw ?? ask).trim();
     if (!text || rebutBusy) return;
     const chain = view !== "grid" && trail.length > 0;
-    if (!chain) rememberArg(text); // a new square under "What did they just say?" for next time
+    rememberArg(text); // whatever screen it's typed on, it becomes a square under "What did they just say?"
     const before = chain ? trailText(trail) : "";
     const heardNow = recentText(60_000);
     const c: Card = { id: Date.now(), they: text, kill: "", from: "typed", streaming: true };
@@ -1901,7 +1901,7 @@ export default function Home() {
       const corner = data.points.find((p) => /^corner them:/i.test(plain(p)));
       const done: Card = { ...c, streaming: false, searching: false, kill: data.answer, corner: corner?.replace(/^\**corner them:\**\s*/i, ""), extra: data.points.filter((p) => p !== corner) };
       updateCard(c.id, done);
-      if (!chain) rememberArg(text, data.answer, done.corner ?? "");
+      rememberArg(text, data.answer, done.corner ?? "");
       setDemo(Boolean(data.demo));
       loadNext(done);
       const d = debateRef.current;
