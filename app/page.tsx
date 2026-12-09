@@ -3,20 +3,22 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { SignInButton, SignUpButton, UserButton, useAuth, useClerk } from "@clerk/nextjs";
 import Link from "next/link";
-import { CopyCard, FactResult, Rich, ScorecardView, type ScorecardData, Sheet, copyText, plain, type Fact } from "@/components/Cards";
+import { CopyCard, FactResult, Rich, ScorecardView, type ScorecardData, Sheet, SheetExport, copyText, plain, type Fact } from "@/components/Cards";
 import { FeedbackProvider, Vote } from "@/components/Feedback";
 import { BigAnswer, CHANNEL, type BigState, liveParse } from "@/components/BigAnswer";
 import { type Pin, PinButton, PinProvider, PinnedStrip } from "@/components/Pins";
 import { DeepgramListener, type Segment } from "@/lib/deepgram";
 import { BELIEFS_MAX, DEFAULT_PREFS, LANGUAGES, LENGTHS, STYLES, STYLE_HELP, TONES, TONE_HELP, type Prefs, cleanPrefs } from "@/lib/prefs";
-import { type Debate, type DebateSummary, listDebates, newDebateId, saveDebate } from "@/lib/history";
+import { type Debate, type DebateSummary, getDebate, listDebates, newDebateId, saveDebate } from "@/lib/history";
 
 type Comeback = { kind: string; text: string };
 type Fallacy = { name: string; counter: string };
 type Contradiction = { then: string; now: string; callout: string };
 type Coach = { kill_shot?: string; fallacy?: Fallacy | null; contradiction?: Contradiction | null; gotchas?: string[]; winning?: number; push?: string };
 type Panel = "" | "topic" | "points" | "pins" | "playbook" | "prep" | "settings";
-type PlayItem = { they_say: string; answer: string; keys: string[] };
+type PlayItem = { they_say: string; answer: string; keys: string[]; corner?: string };
+/** One answer on the tap-first live screen: what they said and what to say back. */
+type Card = { id: number; they: string; kill: string; corner?: string; extra?: string[]; from: "playbook" | "typed" | "heard"; streaming?: boolean; searching?: boolean; err?: string };
 type Batch = { id: number; items: Comeback[]; claim?: string } & Coach;
 type Line = { t: number; text: string; speaker?: number };
 
@@ -147,6 +149,8 @@ export default function Home() {
     if (!t || norm(t) === norm(topic)) return;
     cutRef.current = Date.now() - keepMs;
     subjectGenRef.current++;
+    setView("grid"); // the new topic's arguments
+    setTrail([]);
     const remembered = recent.find((r) => norm(r.topic) === norm(t))?.side;
     const list = [{ topic, side }, ...recent].filter((r, i, a) => r.topic && norm(r.topic) !== norm(t) && a.findIndex((x) => norm(x.topic) === norm(r.topic)) === i);
     setRecentRaw(JSON.stringify(list.slice(0, 6)));
@@ -333,9 +337,12 @@ export default function Home() {
     return `OPPONENT ${sp + 1}`;
   }, []);
 
+  // The live transcript strip follows new speech, unless the user scrolled up to read.
+  const liveStickRef = useRef(true);
   useEffect(() => {
     linesRef.current = lines;
-    scrollRef.current?.scrollTo({ top: 1e9 });
+    const el = scrollRef.current;
+    if (el && liveStickRef.current) el.scrollTo({ top: el.scrollHeight });
   }, [lines, interim]);
 
   // Recent speech as text. With speaker labels: one "NAME: words" line per turn.
@@ -489,8 +496,40 @@ export default function Home() {
 
   // Bumped on every stop, so a start still waiting on the network knows it was cancelled.
   const startGenRef = useRef(0);
+  // A Deepgram token kept ready, so a tap on the mic starts listening right away. Phones only allow
+  // the mic to start straight from a tap: waiting for the server first can make it silently fail.
+  const tokenRef = useRef<{ token: string; at: number } | null>(null);
+  // One audio context for the whole session, started on the first tap anywhere on the live screen.
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const warmAudio = () => {
+    let ctx = audioCtxRef.current;
+    if (!ctx || ctx.state === "closed") ctx = audioCtxRef.current = new AudioContext();
+    if (ctx.state !== "running") ctx.resume().catch(() => {});
+    return ctx;
+  };
+  const [micNote, setMicNote] = useState("");
+  const prefetchToken = async () => {
+    try {
+      const r = await fetch("/api/stt-token", { method: "POST" });
+      const d = await r.json();
+      if (d.token) {
+        tokenRef.current = { token: d.token, at: Date.now() };
+        setMicNote("");
+        return d.token as string;
+      }
+      if (r.status === 401 || r.status === 402) return null; // not signed in / no live plan: handled elsewhere
+      // The key can't make tokens (or the limit was hit): use the phone's own listening instead.
+      tokenRef.current = null;
+      setDgAvailable(false);
+      setMicNote(d.error ? `Using your browser's own listening (${d.error.replace(/\.$/, "")}).` : "");
+    } catch {
+      /* offline: try again on the next tap */
+    }
+    return null;
+  };
   const startListening = async () => {
-    if (wantRef.current) return;
+    if (wantRef.current && (recRef.current || dgRef.current)) return; // already on
+    wantRef.current = false;
     const gen = startGenRef.current;
     const fetchToken = async (): Promise<string | null> => {
       try {
@@ -501,21 +540,27 @@ export default function Home() {
         return null;
       }
     };
-    // Create the audio context right away, while we still have the tap (iPhone needs this).
-    const audioCtx = dgAvailable ? new AudioContext() : null;
-    audioCtx?.resume().catch(() => {});
+    // Use the audio context unlocked by an earlier tap (iPhone needs a tap to start audio).
+    const audioCtx = dgAvailable ? warmAudio() : null;
     // If Deepgram is set up but not working, fall back to the browser's own listening.
     let firstToken: string | null = null;
-    if (dgAvailable) {
-      firstToken = await fetchToken();
+    const ready = tokenRef.current;
+    if (dgAvailable && ready && Date.now() - ready.at < 240_000) {
+      firstToken = ready.token; // no waiting: the tap still counts when the mic starts
+      tokenRef.current = null;
+      setTimeout(prefetchToken, 500); // have the next one ready
+    } else if (dgAvailable) {
+      firstToken = await prefetchToken();
+      tokenRef.current = null;
       if (!firstToken) {
         setDgAvailable(false);
-        audioCtx?.close().catch(() => {});
+        // The phone no longer counts this as a tap, so the browser's listening may not start now.
+        setLiveErr("Mic is switching to your browser's own listening. Tap 🎙 again.");
+        return;
       }
     }
     if (gen !== startGenRef.current) {
       // Stopped (e.g. the mic button was let go) while we were getting ready.
-      audioCtx?.close().catch(() => {});
       return;
     }
     if (dgAvailable && firstToken) {
@@ -554,7 +599,7 @@ export default function Home() {
     const rec = new SR();
     rec.continuous = true;
     rec.interimResults = true;
-    rec.lang = "en-US";
+    rec.lang = LANG_CODES[prefs.language] ?? "en-US";
     rec.onresult = (ev: Recognizer) => {
       let live = "";
       for (let i = ev.resultIndex; i < ev.results.length; i++) {
@@ -566,37 +611,92 @@ export default function Home() {
       }
       setInterim(live);
     };
+    // Phones stop the browser's listening after a pause or a time limit. It restarts on its own while
+    // the user wants it; if the phone won't allow that without a tap, the button goes back to "Tap".
+    let quick = 0;
+    let startedAt = 0;
+    let byTap = true; // this start came from the user's tap (not an automatic restart)
+    let gotStart = false;
+    const isCurrent = () => recRef.current === rec && wantRef.current;
+    const pause = (msg: string) => {
+      if (recRef.current !== rec) return;
+      recRef.current = null;
+      wantRef.current = false;
+      try { rec.abort(); } catch { /* already stopped */ }
+      setListening(false);
+      setMicLock(false);
+      setInterim("");
+      setLiveErr(msg);
+    };
+    let tries = 0;
+    const begin = () => {
+      const attempt = ++tries;
+      gotStart = false;
+      startedAt = Date.now();
+      try {
+        rec.start();
+      } catch {
+        return false;
+      }
+      // If the phone doesn't actually start within a moment, say so instead of looking "on".
+      setTimeout(() => {
+        if (isCurrent() && attempt === tries && !gotStart) pause(byTap ? "Couldn't start the mic. Tap 🎙 again." : "The mic paused. Tap 🎙 to keep listening.");
+      }, 2500);
+      return true;
+    };
+    rec.onstart = () => {
+      gotStart = true;
+    };
     rec.onerror = (ev: Recognizer) => {
+      if (recRef.current !== rec) return;
       if (ev.error === "not-allowed" || ev.error === "service-not-allowed") {
-        setLiveErr("Microphone blocked. Allow mic access for this site in your browser settings, then tap Start listening.");
-        wantRef.current = false;
-        setListening(false);
+        // After an automatic restart this usually means the phone wants a fresh tap, not that the mic is blocked.
+        pause(byTap ? "Microphone blocked. Allow mic access for this site in your browser settings, then tap 🎙 again." : "The mic paused. Tap 🎙 to keep listening.");
+      } else if (ev.error === "audio-capture") {
+        pause("No microphone found. Check that no other app is using it, then tap 🎙 again.");
+      } else if (ev.error === "network") {
+        setLiveErr("Listening needs internet. Check your connection.");
       }
     };
-    // Browsers stop listening every so often; restart while the user still wants it.
     rec.onend = () => {
-      if (wantRef.current) {
-        try {
-          rec.start();
-        } catch {
-          /* already started */
-        }
-      }
+      if (!isCurrent()) return; // stopped on purpose, or an older session
+      // Normal: the phone ends a session after a pause. A problem: sessions that end right away, again and again.
+      quick = Date.now() - startedAt < 1000 ? quick + 1 : 0;
+      if (quick >= 5) return pause("The mic keeps stopping. Tap 🎙 to start it again.");
+      byTap = false;
+      if (!begin()) pause("The mic paused. Tap 🎙 to keep listening.");
     };
     recRef.current = rec;
     wantRef.current = true;
     lastSentRef.current = Date.now();
     setLiveErr("");
-    rec.start();
+    if (!begin()) {
+      recRef.current = null;
+      wantRef.current = false;
+      setLiveErr("Couldn't start the mic. Tap 🎙 again.");
+      return;
+    }
     setListening(true);
     keepAwake();
   };
 
+  // Keep a mic token ready while on the live screen (each lasts 5 minutes).
+  useEffect(() => {
+    if (screen !== "live" || !dgAvailable || !me || me.limits.live <= 0) return;
+    if (!tokenRef.current) prefetchToken();
+    const id = setInterval(() => {
+      if (!wantRef.current) prefetchToken();
+    }, 230_000);
+    return () => clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [screen, dgAvailable, me?.limits.live]);
+
   const stopListening = () => {
     startGenRef.current++;
     wantRef.current = false;
-    recRef.current?.stop();
+    const r = recRef.current;
     recRef.current = null;
+    try { r?.stop(); } catch { /* already stopped */ }
     dgRef.current?.stop();
     dgRef.current = null;
     setListening(false);
@@ -664,6 +764,11 @@ export default function Home() {
     setYouLog([]);
     setFactLog([]);
     setAskLog([]);
+    // The "What did they say back?" step belongs to this debate only.
+    setUsedLog([]);
+    setView("grid");
+    setTrail([]);
+
     setBatches([]);
     setPanel("");
     setMicLock(false);
@@ -690,6 +795,8 @@ export default function Home() {
   const [newSubjectWait, setNewSubjectWait] = useState<"" | "wait" | "find">("");
   const newSubjectRef = useRef(false);
   const newSubjectNow = () => {
+    setView("grid");
+    setTrail([]);
     cutRef.current = Date.now() - 20_000;
     subjectGenRef.current++; // answers still on their way are about the old subject
     lastSentRef.current = Date.now();
@@ -781,9 +888,37 @@ export default function Home() {
   const [drawerList, setDrawerList] = useState<DebateSummary[] | null>(null);
   const [killCopied, setKillCopied] = useState(0);
   const [micLock, setMicLock] = useState(false);
+  type Used = { t: number; text: string; label: string };
+  const [usedLog, setUsedLog] = useState<Used[]>([]);
   const micDownAt = useRef(0);
+  // Tap-first live screen
+  const [view, setView] = useState<"grid" | "card" | "next" | "log">("grid");
+  const [trail, setTrail] = useState<Card[]>([]); // this exchange, oldest first; the last one is on screen
+  const [nextSets, setNextSets] = useState<Record<string, PlayItem[] | "loading" | "error">>({});
+  const [rebutBusy, setRebutBusy] = useState(false);
+  const [killCopiedAt, setKillCopiedAt] = useState(0);
+  const seenBatchRef = useRef(0);
+  // Arguments the user added ("+ Add"), kept on this device per topic and side, with their answer once known.
+  const [myArgsRaw, setMyArgsRaw] = useSaved("dc.myArgs", "{}");
+  // Answers from the mic (or Auto mode) show as the card too.
+  useEffect(() => {
+    const b = batches[0];
+    if (!b || b.id <= seenBatchRef.current) return;
+    seenBatchRef.current = b.id;
+    const kill = b.kill_shot || b.items[0]?.text;
+    if (!kill || screen !== "live") return;
+    const extra = [b.fallacy && `Fallacy (${b.fallacy.name}): ${b.fallacy.counter}`, b.contradiction && `They contradicted themselves: ${b.contradiction.callout}`].filter(Boolean) as string[];
+    const c: Card = { id: b.id, they: b.claim || "What they just said", kill, corner: b.gotchas?.[0], extra, from: "heard" };
+    setTrail((t) => (view !== "grid" && t.length ? [...t, c] : [c]).slice(-12));
+    setView("card");
+    loadNext(c);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [batches]);
+  const lockSince = useRef(0); // when a tap turned the mic on
   const micTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const chatRef = useRef<HTMLElement>(null);
+  const chatStickRef = useRef(true);
+  const nearBottom = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight < 80;
   useEffect(() => {
     if (fact && screen === "live") setFactLog((l) => (l.some((x) => x.fact === fact) ? l : [...l, { t: Date.now(), fact }]));
   }, [fact, screen]);
@@ -801,9 +936,10 @@ export default function Home() {
   const [bigAuto, setBigAuto] = useSaved("dc.bigAuto2", ""); // answers already stream big in the chat // open the big view on every ask
   const chanRef = useRef<BroadcastChannel | null>(null);
   useEffect(() => {
+    // Only follow new answers when the user is already at the bottom, so reading older ones isn't interrupted.
     const el = chatRef.current;
-    if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-  }, [lines.length, askLog.length, batches.length, factLog.length, youLog.length, big?.text, interim, liveBusy]);
+    if (el && chatStickRef.current) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+  }, [askLog.length, batches.length, factLog.length, youLog.length, usedLog.length, big?.text, liveBusy, factBusy]);
 
   const popAliveRef = useRef(0); // last ping from a pop-out window
   const bigRef = useRef<BigState | null>(null);
@@ -1067,7 +1203,8 @@ export default function Home() {
   );
   // Load the playbook when the debate starts or the topic changes (cached per topic and side).
   useEffect(() => {
-    if (screen !== "live" || !topic.trim() || !me || me.limits.live <= 0) return;
+    // Also on the setup screen, so their arguments are ready the moment the debate starts.
+    if ((screen !== "live" && screen !== "setup") || !topic.trim() || !me || me.limits.live <= 0) return;
     const key = `${norm(topic)}|${norm(side)}`;
     if (playbook?.key === key) return;
     const have = playCacheRef.current.get(key);
@@ -1116,6 +1253,49 @@ export default function Home() {
     const now = Date.now();
     debateRef.current = { id: newDebateId(), kind: "live", startedAt: now, endedAt: now, topic, side, me: mine, lines: [], comebacks: [], facts: [], pins: pins.map((p) => p.text) };
   };
+  // "Continue this debate" from history: reopen it on the live screen where it left off.
+  const [resuming, setResuming] = useState("");
+  const resumedRef = useRef(false);
+  useEffect(() => {
+    if (resumedRef.current || !me) return;
+    const id = new URLSearchParams(location.search).get("continue");
+    if (!id) return;
+    resumedRef.current = true;
+    history.replaceState(null, "", "/");
+    if (me.limits.live <= 0) return showPlans("Live comebacks are on Mid and Premium. Pick a plan to keep debating.");
+    if (liveLeft <= 0) return showPlans("You've used all your live hours this month. They reset on the 1st.");
+    setResuming("Opening your debate…");
+    getDebate(id)
+      .then((d) => {
+        d.kind = "live";
+        setTopic(d.topic);
+        setSide(d.side);
+        setMe(d.me);
+        // What was said before: context for the next answers (already saved, so not saved twice).
+        const old: Line[] = d.lines.filter((l) => !l.text.startsWith("[I used ")).slice(-200).map((l) => ({ t: l.t, text: l.text, speaker: l.speaker }));
+        old.forEach((l) => loggedRef.current.add(l));
+        setLines(old);
+        claimsRef.current = d.comebacks.map((b) => b.claim?.trim() ?? "").filter(Boolean).slice(-30);
+        // The last exchanges come back as cards, so "They replied" carries on from the last one.
+        const cards: Card[] = [
+          ...(d.asks ?? []).filter((a) => a.question.startsWith("They said: ")).map((a) => {
+            const corner = a.points.find((p) => /^corner them:/i.test(plain(p)));
+            return { id: a.t, they: a.question.slice(11), kill: a.answer, corner: corner?.replace(/^\**corner them:\**\s*/i, ""), extra: a.points.filter((p) => p !== corner), from: "typed" as const };
+          }),
+          ...d.comebacks.filter((b) => b.items[0]).map((b) => ({ id: b.t, they: b.claim || "What they said", kill: b.items[0].text, corner: b.items.find((i) => i.kind === "Gotcha")?.text, from: "heard" as const })),
+        ].sort((a, b) => a.id - b.id).slice(-6);
+        debateRef.current = d;
+        setTrail(cards);
+        setView(cards.length ? "card" : "grid");
+        // Their likely replies load when "They replied" is tapped.
+        setFact(null);
+        setScreen("live");
+        setResuming("");
+      })
+      .catch((e) => { console.error("resume failed", e); setResuming("Couldn't open that debate. Start a new one below."); });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [me]);
+
   const saveHistory = useCallback((now = false) => {
     const d = debateRef.current;
     if (!d) return;
@@ -1362,6 +1542,7 @@ export default function Home() {
         </header>
         <h1 className="screen-title">What are you debating?</h1>
         <p className="sub">Set this once. Then tap Go live and put this device next to your phone.</p>
+        {resuming && <p className="thinking"><span className="dot live" /> {resuming}</p>}
         {usageLine}
         {meErr && <p className="error">{meErr}</p>}
         {score && (
@@ -1484,6 +1665,7 @@ export default function Home() {
             <h2>Prep sheet</h2>
             {sheet ? (
               <>
+                <SheetExport md={sheet} title={`${topic || "Debate"}${side ? ` (${side})` : ""}`} />
                 <Sheet md={sheet} />
                 <button className="btn big primary" style={{ marginTop: 16 }} onClick={goLive}>● Go live with this</button>
               </>
@@ -1592,35 +1774,161 @@ export default function Home() {
     );
   }
 
-  // Hold-to-listen mic. Ask mode: hold while they talk, let go for a kill shot; a quick tap keeps it on.
-  // Auto mode: the button just turns listening on and off.
-  const micDown = () => {
-    clearTimeout(micTimer.current);
-    if (auto || micLock) return;
-    micDownAt.current = Date.now();
-    if (!listening) startListening();
-  };
-  const micUp = () => {
-    if (auto) return void (listening ? stopListening() : startListening());
-    if (micLock) {
-      setMicLock(false);
-      stopListening();
-      return;
-    }
-    if (!micDownAt.current) return;
-    const held = Date.now() - micDownAt.current;
-    const since = micDownAt.current;
-    micDownAt.current = 0;
-    if (held < 350) return void setMicLock(true); // a tap: keep listening until tapped again
-    // Give the last words a moment to arrive, then stop and answer what was just said.
+  // Hold-to-listen mic. Ask mode: hold while they talk, let go for a kill shot; a quick tap keeps it on
+  // (tap again to stop and get the kill shot). Auto mode: the button just turns listening on and off.
+  // Phones only let the mic start from a finished tap (not the moment a finger touches), so with the
+  // browser's own listening on a touch screen the mic is tap-to-start, tap-to-stop.
+  const tapOnly = (e: React.PointerEvent) => !dgAvailable && e.pointerType !== "mouse";
+  const answerSince = (since: number) => {
     micTimer.current = setTimeout(() => {
       stopListening();
       setTimeout(() => {
         const mineNow = meRef.current;
         if (linesRef.current.some((l) => l.t >= since - 1000 && (mineNow === null || l.speaker !== mineNow))) comebacksNow();
       }, 400);
-    }, 900);
+    }, 900); // give the last words a moment to arrive
   };
+  const micDown = (e: React.PointerEvent) => {
+    clearTimeout(micTimer.current);
+    if (auto || micLock) return;
+    micDownAt.current = Date.now();
+    if (!listening && !tapOnly(e)) startListening();
+  };
+  const micUp = (e: React.PointerEvent) => {
+    if (auto) return void (listening ? stopListening() : startListening());
+    if (micLock) {
+      setMicLock(false);
+      answerSince(lockSince.current);
+      return;
+    }
+    if (!micDownAt.current) return;
+    const held = Date.now() - micDownAt.current;
+    const since = micDownAt.current;
+    micDownAt.current = 0;
+    if (held < 350 || tapOnly(e)) {
+      // A tap: keep listening until tapped again.
+      if (!listening) startListening();
+      lockSince.current = since;
+      return void setMicLock(true);
+    }
+    answerSince(since);
+  };
+
+  // ----- Used an answer: ask what they said back, then answer that (keeps the debate going) -----
+  const markUsed = (text: string, label: string) => {
+    const u = { t: Date.now(), text: plain(text), label };
+    setUsedLog((l) => [...l, u].slice(-40));
+    const d = debateRef.current;
+    if (d) {
+      d.lines.push({ t: u.t, text: `[I used ${label}] ${u.text}`, speaker: mine ?? undefined });
+      saveHistory();
+    }
+  };
+  // ----- Their arguments the user added themselves -----
+  const argsKey = `${norm(topic)}|${norm(side)}`;
+  const allMyArgs: Record<string, PlayItem[]> = (() => {
+    try {
+      return JSON.parse(myArgsRaw) || {};
+    } catch {
+      return {};
+    }
+  })();
+  const myArgs = allMyArgs[argsKey] ?? [];
+  const saveMyArgs = (list: PlayItem[]) => setMyArgsRaw(JSON.stringify({ ...allMyArgs, [argsKey]: list.slice(0, 16) }));
+  /** Adds (or updates) one of their arguments as a square for next time. */
+  const rememberArg = (they: string, answer = "", corner = "") => {
+    const t = they.trim();
+    if (!t || playbookNow.some((it) => norm(it.they_say) === norm(t))) return;
+    const others = myArgs.filter((it) => norm(it.they_say) !== norm(t));
+    const had = myArgs.find((it) => norm(it.they_say) === norm(t));
+    saveMyArgs([{ they_say: t, answer: answer || had?.answer || "", corner: corner || had?.corner || "", keys: [], mine: true } as PlayItem, ...others]);
+  };
+  const forgetArg = (it: PlayItem) => saveMyArgs(myArgs.filter((x) => norm(x.they_say) !== norm(it.they_say)));
+  const tapArg = (it: PlayItem, chain: boolean) => (it.answer ? pickArg(it, chain) : rebut(it.they_say));
+
+  // ----- Tap-first live screen -----
+  // Their likely arguments are buttons; a tap shows the ready answer at once. "They replied" shows their
+  // likely replies to that answer (fetched in the background while the answer is on screen).
+  const card = trail.at(-1) ?? null;
+  const nextKey = (c: Card) => `${norm(topic)}|${norm(side)}|${norm(c.they)}|${norm(plain(c.kill))}`;
+  const loadNext = (c: Card) => {
+    if (!c.kill || c.streaming || c.err) return;
+    const k = nextKey(c);
+    if (nextSets[k] && nextSets[k] !== "error") return;
+    setNextSets((m) => ({ ...m, [k]: "loading" }));
+    api<{ items: PlayItem[] }>("/api/playbook", { topic, side, after: { they_say: c.they, answer: plain(c.kill) } })
+      .then((r) => setNextSets((m) => ({ ...m, [k]: r.items })))
+      .catch(() => setNextSets((m) => ({ ...m, [k]: "error" })));
+  };
+  const showCard = (c: Card, chain: boolean) => {
+    setTrail((t) => (chain ? [...t, c] : [c]).slice(-12));
+    setView("card");
+    loadNext(c);
+    document.querySelector(".tf-main")?.scrollTo({ top: 0 });
+  };
+  const pickArg = (it: PlayItem, chain: boolean) => {
+    const c: Card = { id: Date.now(), they: it.they_say, kill: it.answer, corner: it.corner || undefined, from: "playbook" };
+    showCard(c, chain);
+    // Saved like a typed one, so the debate can be picked up again from history.
+    const d = debateRef.current;
+    if (d) {
+      (d.asks ??= []).push({ t: c.id, kind: "question", question: `They said: ${c.they}`, answer: c.kill, points: c.corner ? [`Corner them: ${c.corner}`] : [], sources: [] });
+      saveHistory();
+    }
+  };
+  const updateCard = (id: number, patch: Partial<Card>) => setTrail((t) => t.map((c) => (c.id === id ? { ...c, ...patch } : c)));
+  /** The exchange so far, so the next answer fits it. */
+  const trailText = (t: Card[]) => t.filter((c) => c.kill && !c.err).map((c) => `OPPONENT: ${c.they}\nME: ${plain(c.kill)}`).join("\n");
+
+  /** They said something new: stream the kill shot for it. */
+  const rebut = async (raw?: string) => {
+    const text = (raw ?? ask).trim();
+    if (!text || rebutBusy) return;
+    const chain = view !== "grid" && trail.length > 0;
+    rememberArg(text); // whatever screen it's typed on, it becomes a square under "What did they just say?"
+    const before = chain ? trailText(trail) : "";
+    const heardNow = recentText(60_000);
+    const c: Card = { id: Date.now(), they: text, kill: "", from: "typed", streaming: true };
+    setTrail((t) => (chain ? [...t, c] : [c]).slice(-12));
+    setView("card");
+    setAsk("");
+    setRebutBusy(true);
+    try {
+      const data = await askStream(
+        { question: text, kind: "rebut", topic, side, prefs, heard: [before && `The exchange so far:\n${before}`, heardNow && `Heard just now:\n${heardNow}`].filter(Boolean).join("\n\n") },
+        (t, searching) => updateCard(c.id, { kill: liveParse(t).answer, searching })
+      );
+      const corner = data.points.find((p) => /^corner them:/i.test(plain(p)));
+      const done: Card = { ...c, streaming: false, searching: false, kill: data.answer, corner: corner?.replace(/^\**corner them:\**\s*/i, ""), extra: data.points.filter((p) => p !== corner) };
+      updateCard(c.id, done);
+      rememberArg(text, data.answer, done.corner ?? "");
+      setDemo(Boolean(data.demo));
+      loadNext(done);
+      const d = debateRef.current;
+      if (d) {
+        (d.asks ??= []).push({ t: Date.now(), kind: "question", question: `They said: ${text}`, answer: data.answer, points: data.points, date: data.date || undefined, sources: data.sources.map(({ title, url }) => ({ title, url })) });
+        saveHistory();
+      }
+    } catch (e) {
+      updateCard(c.id, { streaming: false, err: (e as Error).message });
+    } finally {
+      setRebutBusy(false);
+    }
+  };
+  const takeKill = (c: Card) => {
+    if (!c.kill) return;
+    copyText(plain(c.kill));
+    markUsed(c.kill, "Kill shot");
+    setKillCopiedAt(c.id);
+    setTimeout(() => setKillCopiedAt(0), 1500);
+  };
+
+  // Typing in the bottom box is how a new argument is added; this square just points there.
+  const addBox = (
+    <button className="tf-arg tf-add" onClick={() => document.querySelector<HTMLInputElement>(".cl-input input")?.focus()}>
+      <span>＋</span> Type a new one below. It&apos;s saved here.
+    </button>
+  );
 
   // ----- LIVE (chat layout) -----
   type ChatItem =
@@ -1628,17 +1936,20 @@ export default function Home() {
     | { t: number; type: "you"; text: string; kind: AskKind }
     | { t: number; type: "answer"; a: AskAnswer }
     | { t: number; type: "coach"; b: Batch }
-    | { t: number; type: "fact"; f: Fact };
+    | { t: number; type: "fact"; f: Fact }
+    | { t: number; type: "used"; u: Used };
   const chat: ChatItem[] = [];
+  const heardLive: { t: number; sp?: number; text: string }[] = []; // the separate live transcript strip
   for (const l of lines.slice(-120)) {
-    const prev = chat.at(-1);
-    if (prev && prev.type === "heard" && prev.sp === l.speaker && l.t - prev.t < 20_000) prev.text += " " + l.text;
-    else chat.push({ t: l.t, type: "heard", sp: l.speaker, text: l.text });
+    const prev = heardLive.at(-1);
+    if (prev && prev.sp === l.speaker && l.t - prev.t < 20_000) prev.text += " " + l.text;
+    else heardLive.push({ t: l.t, sp: l.speaker, text: l.text });
   }
   for (const y of youLog) chat.push({ t: y.t, type: "you", text: y.text, kind: y.kind });
   for (const a of askLog) chat.push({ t: a.id, type: "answer", a });
   for (const b of batches) chat.push({ t: b.id, type: "coach", b });
   for (const f of factLog) chat.push({ t: f.t, type: "fact", f: f.fact });
+  for (const u of usedLog) chat.push({ t: u.t, type: "used", u });
   chat.sort((x, y) => x.t - y.t);
   const streaming = askBusy && big && big.status !== "done" && big.status !== "error" ? big : null;
   const streamView = streaming ? liveParse(streaming.text) : null;
@@ -1649,31 +1960,31 @@ export default function Home() {
   const coachCard = (b: Batch, newest: boolean) => (
     <div className="cl-coach">
       {b.claim && <div className="cl-claim"><span>They said</span> {b.claim}</div>}
-      {b.kill_shot && <CopyCard kind="Say this now" text={b.kill_shot} best={newest} small={!newest} badge="🎯 KILL SHOT" label="Kill shot" />}
+      {b.kill_shot && <CopyCard kind="Say this now" text={b.kill_shot} best={newest} small={!newest} badge="🎯 KILL SHOT" label="Kill shot" onUse={(t) => markUsed(t, "Kill shot")} />}
       {b.contradiction && (
         <div className="alert contra">
           <div className="alert-head">🔁 They contradicted themselves</div>
           <p className="quote">Before: “{b.contradiction.then}”<br />Now: “{b.contradiction.now}”</p>
-          <CopyCard kind="Call it out" text={b.contradiction.callout} small label="Contradiction" />
+          <CopyCard kind="Call it out" text={b.contradiction.callout} small label="Contradiction" onUse={(t) => markUsed(t, "Contradiction")} />
         </div>
       )}
       {b.fallacy && (
         <div className="alert fallacy">
           <div className="alert-head">⚠️ Fallacy: {b.fallacy.name}</div>
-          <CopyCard kind="Call it out" text={b.fallacy.counter} small label={`Fallacy: ${b.fallacy.name}`} />
+          <CopyCard kind="Call it out" text={b.fallacy.counter} small label={`Fallacy: ${b.fallacy.name}`} onUse={(t) => markUsed(t, "Fallacy call-out")} />
         </div>
       )}
-      {!b.kill_shot && b.items[0] && <CopyCard kind={b.items[0].kind} text={b.items[0].text} best={newest} small={!newest} />}
+      {!b.kill_shot && b.items[0] && <CopyCard kind={b.items[0].kind} text={b.items[0].text} best={newest} small={!newest} onUse={(t) => markUsed(t, "Comeback")} />}
       {!!b.gotchas?.length && (
         <div className="gotchas">
           <div className="gotcha-head">🪤 Corner them</div>
-          {b.gotchas.map((g, i) => <CopyCard key={i} text={g} small label="Gotcha" />)}
+          {b.gotchas.map((g, i) => <CopyCard key={i} text={g} small label="Gotcha" onUse={(t) => markUsed(t, "Gotcha")} />)}
         </div>
       )}
       {b.items.length > (b.kill_shot ? 0 : 1) && (
         <details className="more">
           <summary>More comebacks ({b.items.length - (b.kill_shot ? 0 : 1)})</summary>
-          {b.items.slice(b.kill_shot ? 0 : 1).map((c, i) => <CopyCard key={i} kind={c.kind} text={c.text} small />)}
+          {b.items.slice(b.kill_shot ? 0 : 1).map((c, i) => <CopyCard key={i} kind={c.kind} text={c.text} small onUse={(t) => markUsed(t, "Comeback")} />)}
         </details>
       )}
     </div>
@@ -1682,7 +1993,7 @@ export default function Home() {
   return (
     <FeedbackProvider value={fbCtx}>
     <PinProvider value={pinCtx}>
-    <div className="cl-wrap">
+    <div className="cl-wrap" onClickCapture={() => { if (dgAvailable) warmAudio(); }} onTouchEndCapture={() => { if (dgAvailable) warmAudio(); }}>
       {bigOpen && (
         <div className="big-overlay" role="dialog" aria-label="Big answer">
           <BigAnswer s={big} onClose={() => setBigOpen(false)} onPopOut={popOut} />
@@ -1700,9 +2011,21 @@ export default function Home() {
         <div className="cl-drawer-back" onClick={() => setDrawer(false)}>
           <aside className="cl-drawer" onClick={(e) => e.stopPropagation()}>
             <div className="cl-drawer-head">
-              <b>Past debates</b>
+              <b>Menu</b>
               <button className="x" onClick={() => setDrawer(false)}>×</button>
             </div>
+            <div className="tf-menu" onClick={(e) => { if ((e.target as HTMLElement).closest("button")) setDrawer(false); }}>
+              <button onClick={() => setView("log")}>📜 This debate so far</button>
+              <button onClick={comebacksNow} disabled={liveBusy || lines.length === 0}>⚡ Kill shot from what it heard</button>
+              {points.length > 0 && <button onClick={() => setPanel("points")}>💡 Talking points</button>}
+              <button onClick={() => setPanel("pins")}>📌 Pins{pins.length ? ` (${pins.length})` : ""}</button>
+              {sheet && <button onClick={() => setPanel("prep")}>📝 Prep sheet</button>}
+              <button onClick={() => setBigOpen(true)}>⛶ Show answers big</button>
+              <button onClick={popOut}>⧉ Answers in their own window</button>
+              <button onClick={() => setPanel("settings")}>⚙ Mic and settings</button>
+              <span className="tf-menu-star">{starBtn(topic, side)} Save this topic</span>
+            </div>
+            <b className="tf-menu-h">Past debates</b>
             <input className="hist-search" type="search" placeholder="🔍 Search what was said" value={drawerQ} onChange={(e) => setDrawerQ(e.target.value)} />
             {drawerList === null ? (
               <p className="hint">Loading…</p>
@@ -1721,38 +2044,40 @@ export default function Home() {
         </div>
       )}
 
-      <header className="cl-top">
+      <header className="tf-top">
         <div className="cl-row">
-          <button className="cl-icon" onClick={() => setDrawer(true)} title="Past debates" aria-label="Past debates">☰</button>
+          <button className="cl-icon" onClick={() => setDrawer(true)} title="Menu" aria-label="Menu">☰</button>
           <button className="cl-topic" onClick={() => togglePanel("topic")}>
             <b>{topic || "Live debate"}</b>
-            <span>{side ? `You: ${side}` : "✎ topic"}{me && me.limits.live > 0 ? ` · ${hours(Math.max(0, liveLeft))} left` : ""}</span>
+            <span>{side ? `You: ${side}` : "✎ topic"}{me && me.limits.live > 0 ? ` · ${hours(Math.max(0, liveLeft))} left` : ""} · change</span>
           </button>
-          {starBtn(topic, side)}
           {meterNow && (
-            <span className={`cl-meter ${meterNow.winning! >= 55 ? "up" : meterNow.winning! <= 45 ? "down" : ""}`} title={meterNow.push ? `Push: ${plain(meterNow.push)}` : "Who's winning"}>
+            <span className={`cl-meter ${meterNow.winning! >= 55 ? "up" : meterNow.winning! <= 45 ? "down" : ""}`} title="Who's winning">
               <i style={{ width: `${meterNow.winning}%` }} />
               <em>{meterNow.winning}%</em>
             </span>
           )}
+          <button className="tf-subject" onClick={newSubjectNow} disabled={newSubjectWait === "find"}>
+            {newSubjectWait === "find" ? "🔄 …" : newSubjectWait === "wait" ? "👂 …" : "🔄 New subject"}
+          </button>
           <button className="end-btn" onClick={endDebate} title="End debate">End</button>
         </div>
-        {killNow && (
-          <button className="cl-kill" onClick={() => { copyText(plain(killNow)); setKillCopied(Date.now()); setTimeout(() => setKillCopied(0), 1400); }}>
-            <span>{killCopied ? "Copied ✓" : "🎯"}</span> <Rich text={killNow} />
-          </button>
-        )}
-        {meterNow?.push && <div className="cl-push">Push next: <Rich text={meterNow.push} /></div>}
-        <div className="cl-tools">
-          {points.length > 0 && <button className={panel === "points" ? "on" : ""} onClick={() => togglePanel("points")}>💡 Points</button>}
-          <button className={panel === "pins" ? "on" : ""} onClick={() => togglePanel("pins")}>📌 Pins{pins.length ? ` ${pins.length}` : ""}</button>
-          {playbookNow.length > 0 && <button className={panel === "playbook" ? "on" : ""} onClick={() => togglePanel("playbook")}>📖 Playbook</button>}
-          {sheet && <button className={panel === "prep" ? "on" : ""} onClick={() => togglePanel("prep")}>📝 Prep</button>}
-          <button onClick={() => setBigOpen(true)} title="Show the answer big">⛶ Big</button>
-          <button onClick={popOut} title="Open the answer in its own window">⧉ Window</button>
-          <button className={panel === "settings" ? "on" : ""} onClick={() => togglePanel("settings")}>⚙</button>
-        </div>
-        <div className="topic-strip cl-topics">
+        {panel && (
+          <div className="cl-panel">
+            {panel === "topic" && (
+              <div className="stack">
+                <div className="row">
+                  <div>
+                    <label>Topic</label>
+                    <input value={topic} onChange={(e) => setTopic(e.target.value)} placeholder="Type the new topic" />
+                  </div>
+                  <div>
+                    <label>Your side</label>
+                    <input value={side} onChange={(e) => setSide(e.target.value)} placeholder="e.g. Against" />
+                  </div>
+                </div>
+                <button className="btn primary" onClick={() => setPanel("")}>Done</button>
+        <div className="topic-strip cl-topics" onClick={(e) => { if ((e.target as HTMLElement).closest(".chip:not(.type-chip)")) setPanel(""); }}>
           {quickTopic === null ? (
             <button className="chip type-chip" onClick={() => setQuickTopic("")}>✎ New topic</button>
           ) : (
@@ -1772,21 +2097,6 @@ export default function Home() {
               <button key={t} className="chip" onClick={() => switchTopic(t)}>{t}</button>
             ))}
         </div>
-        {panel && (
-          <div className="cl-panel">
-            {panel === "topic" && (
-              <div className="stack">
-                <div className="row">
-                  <div>
-                    <label>Topic</label>
-                    <input value={topic} onChange={(e) => setTopic(e.target.value)} placeholder="Type the new topic" />
-                  </div>
-                  <div>
-                    <label>Your side</label>
-                    <input value={side} onChange={(e) => setSide(e.target.value)} placeholder="e.g. Against" />
-                  </div>
-                </div>
-                <button className="btn primary" onClick={() => setPanel("")}>Done</button>
               </div>
             )}
             {panel === "points" && (
@@ -1815,12 +2125,17 @@ export default function Home() {
                 {playbookNow.map((it, i) => (
                   <div key={i}>
                     <p className="hint" style={{ margin: "8px 0 4px" }}>They say: {it.they_say}</p>
-                    <CopyCard text={it.answer} small label="Playbook" />
+                    <CopyCard text={it.answer} small label="Playbook" onUse={(t) => markUsed(t, "Playbook")} />
                   </div>
                 ))}
               </div>
             )}
-            {panel === "prep" && sheet && <Sheet md={sheet} />}
+            {panel === "prep" && sheet && (
+              <>
+                <SheetExport md={sheet} title={`${topic || "Debate"}${side ? ` (${side})` : ""}`} />
+                <Sheet md={sheet} />
+              </>
+            )}
             {panel === "settings" && (
               <div className="stack">
                 <div className="mode-switch" role="group" aria-label="How it helps">
@@ -1856,8 +2171,24 @@ export default function Home() {
         )}
       </header>
 
-      <main className="cl-chat" ref={chatRef}>
+      {(heardLive.length > 0 || listening) && (
+        <section className="cl-live" ref={scrollRef as React.RefObject<HTMLDivElement>} onScroll={(e) => { liveStickRef.current = nearBottom(e.currentTarget); }} aria-label="What it hears">
+          <div className="cl-live-head"><span className={`dot ${listening ? "live" : ""}`} /> {listening ? "Listening" : "Heard"}</div>
+          {heardLive.length === 0 && !interim && <p className="cl-live-line muted">Waiting for someone to talk…</p>}
+          {heardLive.map((h) => (
+            <p key={h.t} className={`cl-live-line ${h.sp !== undefined && h.sp === mine ? "mine" : ""}`}>
+              {h.sp !== undefined && <b>{heardName(h.sp)}:</b>} {h.text}
+            </p>
+          ))}
+          {interim && <p className="cl-live-line interim">{interim}</p>}
+        </section>
+      )}
+
+      <main className="tf-main" ref={view === "log" ? chatRef : undefined}>
         {demo && <p style={{ margin: "0 0 10px" }}>{demoBadge}</p>}
+        {view === "log" ? (
+          <div className="cl-chat tf-log">
+            <button className="link tf-back" onClick={() => setView(card ? "card" : "grid")}>← Back</button>
         {chat.length === 0 && !streaming && (
           <div className="cl-hello">
             <b>Ready.</b>
@@ -1875,7 +2206,7 @@ export default function Home() {
           if (c.type === "heard")
             return (
               <div key={`h${c.t}`} className={`cl-msg heard ${c.sp !== undefined && c.sp === mine ? "mine" : ""}`}>
-                <span className="who">🎙 {heardName(c.sp)}</span>
+                <span className="who">🗣 They said back</span>
                 {c.text}
               </div>
             );
@@ -1883,6 +2214,13 @@ export default function Home() {
             return (
               <div key={`y${c.t}`} className="cl-msg you">
                 {c.kind === "argument" ? "💪 " : ""}{c.text}
+              </div>
+            );
+          if (c.type === "used")
+            return (
+              <div key={`u${c.t}`} className="cl-msg you used">
+                <span className="who">✅ You used · {c.u.label}</span>
+                {c.u.text}
               </div>
             );
           if (c.type === "answer") return <div key={`a${c.a.id}`} className="cl-msg ai">{askCard(c.a)}</div>;
@@ -1909,17 +2247,100 @@ export default function Home() {
         )}
         {liveBusy && <p className="thinking cl-msg"><span className="dot live" /> Getting your kill shot…</p>}
         {factBusy && <p className="thinking cl-msg"><span className="dot live" /> Checking what they said…</p>}
-        {interim && <div className="cl-msg heard interim">🎙 {interim}</div>}
-      </main>
-
-      <footer className="cl-dock">
-        {whoCard}
-        {ready && (
-          <div className="ready">
-            <div className="ready-head">📖 Ready answer · they&apos;re saying “{ready.they_say}”</div>
-            <CopyCard text={ready.answer} small label="Playbook" />
+          </div>
+        ) : view === "card" && card ? (
+          <div className="tf-card">
+            {trail.length > 1 && (
+              <div className="tf-trail">
+                {trail.slice(0, -1).slice(-3).map((c) => (
+                  <p key={c.id}><b>They:</b> {c.they}<br /><b>You:</b> {plain(c.kill)}</p>
+                ))}
+              </div>
+            )}
+            <p className="tf-they"><span>They said</span> {card.they}</p>
+            {card.err ? (
+              <div className="error">{card.err} <button className="link" onClick={() => rebut(card.they)}>Try again</button></div>
+            ) : (
+              <button className={`tf-kill ${killCopiedAt === card.id ? "copied" : ""}`} onClick={() => takeKill(card)} disabled={!card.kill}>
+                <span className="tf-kill-tag">🎯 SAY THIS {killCopiedAt === card.id ? "· Copied ✓" : card.kill && !card.streaming ? "· tap to copy" : ""}</span>
+                {card.kill ? (
+                  <span className="tf-kill-text"><Rich text={card.kill} />{card.streaming && <span className="caret" />}</span>
+                ) : (
+                  <span className="thinking"><span className="dot live" /> {card.searching ? "Checking the facts…" : "Getting your kill shot…"}</span>
+                )}
+              </button>
+            )}
+            {card.corner && (
+              <button className="tf-corner" onClick={() => { copyText(plain(card.corner!)); markUsed(card.corner!, "Corner question"); }}>
+                <span className="tf-corner-tag">🪤 Corner them</span> <Rich text={card.corner} />
+              </button>
+            )}
+            {!!card.extra?.length && (
+              <ul className="tf-extra">{card.extra.map((x, i) => <li key={i}><Rich text={x} /></li>)}</ul>
+            )}
+            <div className="tf-actions">
+              <button className="btn primary big" disabled={!card.kill || card.streaming} onClick={() => { setView("next"); loadNext(card); }}>↩ They replied</button>
+              <button className="btn" onClick={() => { setView("grid"); setTrail([]); }}>⌂ All arguments</button>
+            </div>
+          </div>
+        ) : view === "next" && card ? (
+          <div>
+            <p className="tf-q">What did they say back?</p>
+            <p className="hint tf-you">You said: {plain(card.kill)}</p>
+            {(() => {
+              const set = nextSets[nextKey(card)];
+              if (set === "loading" || set === undefined) return <p className="thinking"><span className="dot live" /> Getting their likely replies… or type it below.</p>;
+              if (set === "error") return <p className="hint">Couldn&apos;t load their likely replies. Type what they said below. <button className="link" onClick={() => loadNext(card)}>Try again</button></p>;
+              return (
+                <div className="tf-grid">
+                  {set.map((it, i) => (
+                    <button key={i} className="tf-arg" onClick={() => pickArg(it, true)}>{it.they_say}</button>
+                  ))}
+                </div>
+              );
+            })()}
+            <div className="tf-actions">
+              <button className="btn" onClick={() => setView("card")}>← Back to my answer</button>
+              <button className="btn" onClick={() => { setView("grid"); setTrail([]); }}>⌂ All arguments</button>
+            </div>
+          </div>
+        ) : (
+          <div>
+            <p className="tf-q">What did they just say? <span>Tap it.</span></p>
+            {playbookNow.length === 0 ? (
+              <div className="tf-grid">
+                {myArgs.map((it, i) => (
+                  <div key={i} className="tf-cell">
+                    <button className="tf-arg mine" onClick={() => tapArg(it, false)}><small>✎ Added by you</small>{it.they_say}</button>
+                    <button className="tf-del" onClick={() => forgetArg(it)} aria-label="Remove">×</button>
+                  </div>
+                ))}
+                {me && me.limits.live > 0 && topic.trim() && [0, 1, 2, 3].map((i) => <div key={i} className="tf-arg skeleton" />)}
+                {addBox}
+              </div>
+            ) : (
+              <div className="tf-grid">
+                {[...(ready ? [ready] : []), ...myArgs, ...playbookNow.filter((it) => it !== ready)].map((it, i) => (
+                  <div key={i} className="tf-cell">
+                    <button className={`tf-arg ${it === ready ? "heard" : ""} ${myArgs.includes(it) ? "mine" : ""}`} onClick={() => tapArg(it, false)}>
+                      {it === ready && <small>🎙 Sounds like this</small>}
+                      {myArgs.includes(it) && <small>✎ Added by you</small>}
+                      {it.they_say}
+                    </button>
+                    {myArgs.includes(it) && <button className="tf-del" onClick={() => forgetArg(it)} aria-label="Remove">×</button>}
+                  </div>
+                ))}
+                {addBox}
+              </div>
+            )}
           </div>
         )}
+      </main>
+
+      <footer className="cl-dock tf-dock">
+        {whoCard}
+        {!supported && <p className="hint cl-micnote">🎙 This browser can&apos;t listen. On iPhone use Safari (with Siri turned on), or just type.</p>}
+        {micNote && supported && <p className="hint cl-micnote">{micNote}</p>}
         {(liveErr || askErr || factErr) && (
           <div className="error cl-err">
             {askErr || factErr || liveErr}
@@ -1927,33 +2348,33 @@ export default function Home() {
           </div>
         )}
         {((liveErr && /live hours|fair-use|paid plans/.test(liveErr)) || factUpgrade) && me?.plan !== "premium" && upgradeBtn}
-        <form className="cl-input" onSubmit={(e) => { e.preventDefault(); askNow("question"); }}>
+        <form className="cl-input" onSubmit={(e) => { e.preventDefault(); rebut(); }}>
           {supported && (
             <button
               type="button"
               className={`cl-mic ${listening ? "on" : ""} ${micLock ? "lock" : ""}`}
               onPointerDown={micDown}
               onPointerUp={micUp}
-              onPointerLeave={(e) => { if (e.buttons) micUp(); }}
-              onPointerCancel={micUp}
+              onPointerLeave={(e) => { if (e.buttons && !micLock) micUp(e); }}
+              onPointerCancel={(e) => { if (!micLock && listening) micUp(e); }}
               onContextMenu={(e) => e.preventDefault()}
               aria-label={auto ? (listening ? "Stop listening" : "Start listening") : "Hold to listen"}
             >
               🎙
-              <small>{auto ? (listening ? "On" : "Off") : micLock ? "On · tap" : listening ? "Listening" : "Hold"}</small>
+              <small>{auto ? (listening ? "On" : "Off") : micLock ? "On · tap" : listening ? "Listening" : dgAvailable ? "Hold" : "Tap"}</small>
             </button>
           )}
-          <input value={ask} onChange={(e) => setAsk(e.target.value)} placeholder="Ask, or type your argument…" enterKeyHint="send" maxLength={600} />
-          <button className="cl-send" disabled={!!askBusy || !ask.trim()} aria-label="Ask">{askBusy === "question" ? "…" : "➤"}</button>
+          <input value={ask} onChange={(e) => setAsk(e.target.value)} placeholder={view === "card" || view === "next" ? "What did they say back?" : "Something new? Type what they said…"} enterKeyHint="send" maxLength={600} />
+          <button className="cl-send" disabled={rebutBusy || !ask.trim()} aria-label="Get my answer">{rebutBusy ? "…" : "➤"}</button>
         </form>
-        <div className="cl-quick">
-          <button className="teal" disabled={factBusy || (lines.length === 0 && !ask.trim())} onClick={() => { if (ask.trim()) { setClaim(ask.trim()); runFact(ask.trim()); setAsk(""); } else factFromLive(); }}>✓ Fact check</button>
-          <button disabled={!!askBusy || !ask.trim()} onClick={() => askNow("argument")} title="Type your argument first">💪 Stronger</button>
-          <button className="subject" onClick={newSubjectNow} disabled={newSubjectWait === "find"}>
-            {newSubjectWait === "find" ? "🔄 Finding…" : newSubjectWait === "wait" ? "👂 Waiting…" : "🔄 New subject"}
-          </button>
-          <button disabled={liveBusy || lines.length === 0} onClick={comebacksNow}>⚡ Kill shot</button>
-        </div>
+        {ask.trim() && (
+          <div className="tf-also">
+            <span>Or:</span>
+            <button disabled={!!askBusy} onClick={() => { setView("log"); askNow("question"); }}>❓ Ask this</button>
+            <button disabled={!!askBusy} onClick={() => { setView("log"); askNow("argument"); }}>💪 Make my point stronger</button>
+            <button disabled={factBusy} onClick={() => { setView("log"); setClaim(ask.trim()); runFact(ask.trim()); setAsk(""); }}>✓ Fact check</button>
+          </div>
+        )}
       </footer>
     </div>
     </PinProvider>

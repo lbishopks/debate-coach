@@ -44,7 +44,7 @@ export async function copyText(text: string) {
 }
 
 /** A comeback card: tap anywhere on it to copy. */
-export function CopyCard({ kind, text, small, best, alt, forceCopied, fb = "comeback", label, badge }: { kind?: string; text: string; small?: boolean; best?: boolean; alt?: boolean; forceCopied?: boolean; fb?: FbKind; label?: string; badge?: string }) {
+export function CopyCard({ kind, text, small, best, alt, forceCopied, fb = "comeback", label, badge, onUse }: { kind?: string; text: string; small?: boolean; best?: boolean; alt?: boolean; forceCopied?: boolean; fb?: FbKind; label?: string; badge?: string; onUse?: (text: string) => void }) {
   const [done, setDone] = useState(false);
   const copied = done || forceCopied;
   const voting = useFeedbackOn();
@@ -59,9 +59,10 @@ export function CopyCard({ kind, text, small, best, alt, forceCopied, fb = "come
         setDone(true);
         setTimeout(() => setDone(false), 1500);
         send({ kind: fb, vote: "copy", text: plain(text), label: label ?? kind });
+        onUse?.(text);
       }}
     >
-      <span className="tap">{copied ? "Copied ✓" : "Tap to copy"}</span>
+      <span className="tap">{copied ? (onUse ? "Used ✓ copied" : "Copied ✓") : onUse ? "Tap to use" : "Tap to copy"}</span>
       {best && <span className="best-badge">{badge ?? "★ BEST"}</span>}
       {kind && <div className="kind">{alt ? `Backup · ${kind}` : kind}</div>}
       <div className="text"><Rich text={text} /></div>
@@ -162,6 +163,55 @@ export function ScorecardView({ card }: { card: ScorecardData }) {
           {card.next_time.map((x, i) => <CopyCard key={i} text={x} small label="Next time" />)}
         </>
       )}
+    </div>
+  );
+}
+
+/** The prep (cheat) sheet as a clean printable page; the browser's print screen saves it as a PDF. */
+function sheetHtml(title: string, md: string) {
+  const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const bold = (s: string) => esc(s).replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  let html = "";
+  let inList = false;
+  for (const raw of md.split("\n")) {
+    const line = raw.trim();
+    const item = /^([-*]|\d+\.)\s/.test(line);
+    if (inList && !item) { html += "</ul>"; inList = false; }
+    if (/^#{1,4}\s/.test(line)) html += `<h2>${bold(line.replace(/^#+\s*/, ""))}</h2>`;
+    else if (item) { if (!inList) { html += "<ul>"; inList = true; } html += `<li>${bold(line.replace(/^([-*]|\d+\.)\s*/, ""))}</li>`; }
+    else if (line) html += `<p>${bold(line)}</p>`;
+  }
+  if (inList) html += "</ul>";
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title>
+<style>body{font:15px/1.45 -apple-system,Segoe UI,Roboto,Arial,sans-serif;color:#111;max-width:760px;margin:24px auto;padding:0 18px}h1{font-size:22px;margin:0 0 4px}.sub{color:#666;margin:0 0 16px;font-size:13px}h2{font-size:17px;margin:18px 0 6px;border-bottom:1px solid #ddd;padding-bottom:3px}ul{margin:4px 0 8px;padding-left:20px}li{margin:3px 0}strong{background:#fff3a8}@media print{body{margin:0}.noprint{display:none}h2{break-after:avoid}li{break-inside:avoid}}.noprint{margin:0 0 16px}.noprint button{font-size:15px;padding:8px 14px;border-radius:8px;border:1px solid #999;background:#f4f4f4}</style></head>
+<body><div class="noprint"><button onclick="print()">Save as PDF / Print</button></div><h1>${esc(title)}</h1><p class="sub">Debate Coach cheat sheet · ${new Date().toLocaleDateString()}</p>${html}<script>setTimeout(function(){print()},400)</script></body></html>`;
+}
+
+export function SheetExport({ md, title }: { md: string; title: string }) {
+  const name = (title || "cheat-sheet").replace(/[^\w\- ]+/g, "").trim().replace(/\s+/g, "-").slice(0, 60) || "cheat-sheet";
+  const download = (data: string, type: string, ext: string) => {
+    const url = URL.createObjectURL(new Blob([data], { type }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${name}.${ext}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  };
+  const pdf = () => {
+    const html = sheetHtml(title || "Cheat sheet", md);
+    const w = window.open("", "_blank");
+    if (w) {
+      w.document.open();
+      w.document.write(html);
+      w.document.close();
+    } else download(html, "text/html", "html"); // pop-ups blocked: save the page; open it and print to PDF
+  };
+  return (
+    <div className="sheet-export">
+      <button className="btn small primary" onClick={pdf}>📄 Save as PDF</button>
+      <button className="btn small" onClick={() => download(`# ${title}\n\n${md}\n`, "text/plain", "txt")}>⬇ Download</button>
     </div>
   );
 }

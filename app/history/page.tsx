@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { SignInButton } from "@clerk/nextjs";
-import { CopyCard, FactResult, ScorecardView, Sheet, copyText } from "@/components/Cards";
+import { CopyCard, FactResult, ScorecardView, Sheet, SheetExport, copyText } from "@/components/Cards";
 import {
   type Debate,
   type DebateSummary,
@@ -119,6 +119,11 @@ export default function HistoryPage() {
         <p className="sub">
           {open.side ? `You: ${open.side} · ` : ""}{when(open.startedAt)}{kind === "live" ? ` · ${minutes(open)}` : ""}
         </p>
+        {kind === "live" && (
+          <a className="btn primary big" href={`/?continue=${encodeURIComponent(open.id)}`} style={{ display: "block", textAlign: "center", textDecoration: "none", marginBottom: 10 }}>
+            ▶ Continue this debate
+          </a>
+        )}
         <div className="row" style={{ marginBottom: 12 }}>
           <button className="btn" onClick={async () => { await copyText(debateAsText(open)); setCopiedAll(true); setTimeout(() => setCopiedAll(false), 1500); }}>
             {copiedAll ? "Copied ✓" : "📋 Copy everything"}
@@ -142,6 +147,7 @@ export default function HistoryPage() {
           <div className="card">
             <h2>Prep sheet</h2>
             {open.notes && <p className="hint">Your notes: {open.notes}</p>}
+            <SheetExport md={open.prep} title={`${open.topic || "Debate"}${open.side ? ` (${open.side})` : ""}`} />
             <Sheet md={open.prep} />
           </div>
         )}
