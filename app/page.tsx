@@ -7,6 +7,7 @@ import { CopyCard, FactResult, Rich, ScorecardView, type ScorecardData, Sheet, S
 import { FeedbackProvider, Vote } from "@/components/Feedback";
 import { BigAnswer, CHANNEL, type BigState, liveParse } from "@/components/BigAnswer";
 import { type Pin, PinButton, PinProvider, PinnedStrip } from "@/components/Pins";
+import { HowItWorks } from "@/components/HowItWorks";
 import { DeepgramListener, type Segment } from "@/lib/deepgram";
 import { BELIEFS_MAX, DEFAULT_PREFS, LANGUAGES, LENGTHS, STYLES, STYLE_HELP, TONES, TONE_HELP, type Prefs, cleanPrefs } from "@/lib/prefs";
 import { type Debate, type DebateSummary, getDebate, listDebates, newDebateId, saveDebate } from "@/lib/history";
@@ -1165,10 +1166,25 @@ export default function Home() {
   };
 
   const [editing, setEditing] = useState(false);
-  const [showHowTo, setShowHowTo] = useState(false);
+  // One-time tips for first-time users: each shows once and is gone after a tap.
+  const [tipsSeen, setTipsSeen] = useState<string[] | null>(null);
   useEffect(() => {
-    if (!localStorage.getItem("dc.howto")) setShowHowTo(true);
+    setTipsSeen((localStorage.getItem("dc.tips") || "").split(",").filter(Boolean));
   }, []);
+  const seeTip = useCallback((id: string) => {
+    setTipsSeen((cur) => {
+      if (!cur || cur.includes(id)) return cur;
+      const next = [...cur, id];
+      localStorage.setItem("dc.tips", next.join(","));
+      return next;
+    });
+  }, []);
+  // Using the thing a tip explains counts as having seen it.
+  useEffect(() => {
+    if (view === "card") seeTip("grid");
+    if (view === "next") seeTip("card");
+  }, [view, seeTip]);
+  const [howOpen, setHowOpen] = useState(false);
 
   // Speakers heard so far (Deepgram mode), with the last thing each one said.
   const speakers: { sp: number; last: string }[] = [];
@@ -1451,6 +1467,7 @@ export default function Home() {
           </SignInButton>
           <p className="hint">Free includes 5 fact checks and 2 prep sheets a month. Live help is on Mid and Premium.</p>
         </div>
+        <Link className="demo-tip" href="/demo" style={{ textAlign: "center", marginTop: 14 }}>▶ See how it works (30 seconds)</Link>
       </div>
     );
   }
@@ -1541,7 +1558,11 @@ export default function Home() {
           {account}
         </header>
         <h1 className="screen-title">What are you debating?</h1>
-        <p className="sub">Set this once. Then tap Go live and put this device next to your phone.</p>
+        <ol className="setup-steps">
+          <li><b>Pick a topic</b> and your side.</li>
+          <li>Tap <b>Go live</b>. Keep this device next to the one you debate on.</li>
+          <li>When they make a point, <b>tap it</b> and say the 🎯 line.</li>
+        </ol>
         {resuming && <p className="thinking"><span className="dot live" /> {resuming}</p>}
         {usageLine}
         {meErr && <p className="error">{meErr}</p>}
@@ -1558,7 +1579,7 @@ export default function Home() {
         )}
         {showDemoTip && (
           <Link className="demo-tip" href="/demo">
-            ▶ New here? Watch a 30-second demo
+            ▶ New here? See how it works (30 seconds)
           </Link>
         )}
 
@@ -1598,7 +1619,7 @@ export default function Home() {
             <summary>Settings</summary>
             <div className="row">
               <div>
-                <label>New comebacks every</label>
+                <label>Auto mode: new comebacks every</label>
                 <select value={every} onChange={(e) => setEvery(e.target.value)}>
                   <option value="5">5 seconds (Fast)</option>
                   <option value="10">10 seconds</option>
@@ -1606,6 +1627,7 @@ export default function Home() {
                   <option value="20">20 seconds</option>
                   <option value="30">30 seconds</option>
                 </select>
+                <p className="hint" style={{ margin: "4px 0 0" }}>Only used when Auto comebacks is on (live screen ☰ → Mic and settings).</p>
               </div>
             </div>
           </details>
@@ -1924,9 +1946,17 @@ export default function Home() {
   };
 
   // Typing in the bottom box is how a new argument is added; this square just points there.
+  const tip = (id: string, text: React.ReactNode) =>
+    tipsSeen && !tipsSeen.includes(id) ? (
+      <button className="tip" onClick={() => seeTip(id)}>
+        <span>{text}</span>
+        <em>Got it ✓</em>
+      </button>
+    ) : null;
+
   const addBox = (
     <button className="tf-arg tf-add" onClick={() => document.querySelector<HTMLInputElement>(".cl-input input")?.focus()}>
-      <span>＋</span> Type a new one below. It&apos;s saved here.
+      <span>＋</span> Not here? Type what they said below
     </button>
   );
 
@@ -1993,6 +2023,7 @@ export default function Home() {
   return (
     <FeedbackProvider value={fbCtx}>
     <PinProvider value={pinCtx}>
+    {howOpen && <HowItWorks overlay doneLabel="Back to my debate" onDone={() => setHowOpen(false)} />}
     <div className="cl-wrap" onClickCapture={() => { if (dgAvailable) warmAudio(); }} onTouchEndCapture={() => { if (dgAvailable) warmAudio(); }}>
       {bigOpen && (
         <div className="big-overlay" role="dialog" aria-label="Big answer">
@@ -2023,6 +2054,7 @@ export default function Home() {
               <button onClick={() => setBigOpen(true)}>⛶ Show answers big</button>
               <button onClick={popOut}>⧉ Answers in their own window</button>
               <button onClick={() => setPanel("settings")}>⚙ Mic and settings</button>
+              <button onClick={() => setHowOpen(true)}>❓ How it works</button>
               <span className="tf-menu-star">{starBtn(topic, side)} Save this topic</span>
             </div>
             <b className="tf-menu-h">Past debates</b>
@@ -2030,7 +2062,7 @@ export default function Home() {
             {drawerList === null ? (
               <p className="hint">Loading…</p>
             ) : drawerList.length === 0 ? (
-              <p className="hint">{drawerQ ? "Nothing matches." : "Nothing saved yet."}</p>
+              <p className="hint">{drawerQ ? "Nothing matches." : "Nothing saved yet. Each debate is saved here when you tap End."}</p>
             ) : (
               drawerList.map((d) => (
                 <a key={d.id} className="cl-past" href={`/history#${d.id}`}>
@@ -2052,12 +2084,12 @@ export default function Home() {
             <span>{side ? `You: ${side}` : "✎ topic"}{me && me.limits.live > 0 ? ` · ${hours(Math.max(0, liveLeft))} left` : ""} · change</span>
           </button>
           {meterNow && (
-            <span className={`cl-meter ${meterNow.winning! >= 55 ? "up" : meterNow.winning! <= 45 ? "down" : ""}`} title="Who's winning">
+            <span className={`cl-meter ${meterNow.winning! >= 55 ? "up" : meterNow.winning! <= 45 ? "down" : ""}`} title="How much you're winning right now">
               <i style={{ width: `${meterNow.winning}%` }} />
-              <em>{meterNow.winning}%</em>
+              <em>You {meterNow.winning}%</em>
             </span>
           )}
-          <button className="tf-subject" onClick={newSubjectNow} disabled={newSubjectWait === "find"}>
+          <button className="tf-subject" title="They moved on? Tap and it follows the new subject" onClick={newSubjectNow} disabled={newSubjectWait === "find"}>
             {newSubjectWait === "find" ? "🔄 …" : newSubjectWait === "wait" ? "👂 …" : "🔄 New subject"}
           </button>
           <button className="end-btn" onClick={endDebate} title="End debate">End</button>
@@ -2250,6 +2282,7 @@ export default function Home() {
           </div>
         ) : view === "card" && card ? (
           <div className="tf-card">
+            {tip("card", <>🎯 Read this out, or tap it to copy. When they answer back, tap <b>↩ They replied</b>.</>)}
             {trail.length > 1 && (
               <div className="tf-trail">
                 {trail.slice(0, -1).slice(-3).map((c) => (
@@ -2307,6 +2340,13 @@ export default function Home() {
         ) : (
           <div>
             <p className="tf-q">What did they just say? <span>Tap it.</span></p>
+            {tip("grid", <>👆 These are points they&apos;ll probably make. When they say one, tap it. Something else? Type it in the box below{supported ? <>, or hold 🎙 while they talk</> : null}.</>)}
+            {playbookNow.length === 0 && me && me.limits.live > 0 && topic.trim() && (
+              <p className="thinking tf-loading"><span className="dot live" /> Guessing what they&apos;ll argue…</p>
+            )}
+            {playbookNow.length === 0 && !topic.trim() && (
+              <p className="hint tf-loading">Tap the topic at the top to set what you&apos;re debating. Their likely points show up here.</p>
+            )}
             {playbookNow.length === 0 ? (
               <div className="tf-grid">
                 {myArgs.map((it, i) => (
@@ -2323,7 +2363,7 @@ export default function Home() {
                 {[...(ready ? [ready] : []), ...myArgs, ...playbookNow.filter((it) => it !== ready)].map((it, i) => (
                   <div key={i} className="tf-cell">
                     <button className={`tf-arg ${it === ready ? "heard" : ""} ${myArgs.includes(it) ? "mine" : ""}`} onClick={() => tapArg(it, false)}>
-                      {it === ready && <small>🎙 Sounds like this</small>}
+                      {it === ready && <small>🎙 Just heard this</small>}
                       {myArgs.includes(it) && <small>✎ Added by you</small>}
                       {it.they_say}
                     </button>
