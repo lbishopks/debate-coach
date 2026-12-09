@@ -256,7 +256,25 @@ export default function Home() {
       setScreen("plans");
     }
     // Coming back from Stripe: ask Stripe for the new plan right away.
+    const welcome = url.searchParams.get("welcome");
+    const invitedPlan = url.searchParams.get("plan");
+    if (welcome) {
+      sessionStorage.setItem("dc.welcome", "1");
+      window.history.replaceState(null, "", url.pathname);
+      // Just signed up from an invite: pick up a gifted plan, or go straight to paying for the invited plan.
+      api<{ gifted: string | null }>("/api/invite/claim", {})
+        .catch(() => ({ gifted: null }))
+        .then(async (c) => {
+          await refreshMe();
+          if (!c.gifted && (invitedPlan === "mid" || invitedPlan === "premium")) {
+            const m: { plan?: string } | null = await fetch("/api/me").then((r) => (r.ok ? r.json() : null)).catch(() => null);
+            if (m?.plan === "free") openBilling(invitedPlan);
+          }
+        });
+      return;
+    }
     (back === "done" ? api("/api/billing/sync").catch(() => {}) : Promise.resolve()).then(refreshMe);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isSignedIn, refreshMe]);
 
   // ----- Bookmarked subjects (saved to the account; kept in this browser too for instant start) -----
@@ -1369,6 +1387,11 @@ export default function Home() {
   const [showDemoTip, setShowDemoTip] = useState(false);
   useEffect(() => {
     if (localStorage.getItem("dc.seenDemo")) return;
+    // Invited people arriving from sign-up go straight to their plan; offer the demo instead.
+    if (new URLSearchParams(window.location.search).get("welcome") || sessionStorage.getItem("dc.welcome")) {
+      setShowDemoTip(true);
+      return;
+    }
     if (localStorage.getItem("dc.history") || localStorage.getItem("dc.topic")) {
       setShowDemoTip(true); // existing user: just offer it
       return;
