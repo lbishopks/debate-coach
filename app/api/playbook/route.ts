@@ -99,7 +99,7 @@ export async function POST(req: Request) {
       corner: (i.corner ?? "").slice(0, 200),
     }));
     await redis().set(key, items, { ex: KEEP_SECONDS }).catch(console.error);
-    await logAi(who.uid, "playbook", { topic, side }, items);
+    await logAi(who.uid, "playbook", { topic, side, after }, items);
     return NextResponse.json({ items });
   } catch (err) {
     return errorResponse(err);
