@@ -9,7 +9,7 @@ import { FeedbackProvider, Vote } from "@/components/Feedback";
 import { BigAnswer, CHANNEL, type BigState, liveParse } from "@/components/BigAnswer";
 import { type Pin, PinButton, PinProvider, PinnedStrip } from "@/components/Pins";
 import { DeepgramListener, type Segment } from "@/lib/deepgram";
-import { BELIEFS_MAX, DEFAULT_PREFS, LANGUAGES, LENGTHS, STYLES, STYLE_HELP, TONES, TONE_HELP, type Prefs, cleanPrefs } from "@/lib/prefs";
+import { BELIEFS_MAX, DEFAULT_PREFS, LANGUAGES, LENGTHS, POLITICS, STYLES, STYLE_HELP, TONES, TONE_HELP, type Prefs, cleanPrefs, voiceKey } from "@/lib/prefs";
 import { type Debate, type DebateSummary, getDebate, listDebates, newDebateId, saveDebate } from "@/lib/history";
 
 type Comeback = { kind: string; text: string };
@@ -1208,12 +1208,12 @@ export default function Home() {
   useEffect(() => {
     // Also on the setup screen, so their arguments are ready the moment the debate starts.
     if ((screen !== "live" && screen !== "setup") || !topic.trim() || !me || me.limits.live <= 0) return;
-    const key = `${norm(topic)}|${norm(side)}`;
+    const key = `${norm(topic)}|${norm(side)}|${voiceKey(prefs)}`;
     if (playbook?.key === key) return;
     const have = playCacheRef.current.get(key);
     if (have) return void setPlaybook({ key, items: have });
     const id = setTimeout(() => {
-      api<{ items: PlayItem[] }>("/api/playbook", { topic, side })
+      api<{ items: PlayItem[] }>("/api/playbook", { topic, side, prefs })
         .then((r) => {
           playCacheRef.current.set(key, r.items);
           setPlaybook({ key, items: r.items });
@@ -1222,8 +1222,8 @@ export default function Home() {
     }, 800);
     return () => clearTimeout(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [screen, topic, side, me?.limits.live]);
-  const playbookNow = playbook && playbook.key === `${norm(topic)}|${norm(side)}` ? playbook.items : [];
+  }, [screen, topic, side, me?.limits.live, prefsRaw]);
+  const playbookNow = playbook && playbook.key === `${norm(topic)}|${norm(side)}|${voiceKey(prefs)}` ? playbook.items : [];
   // Instant answer: if the opponent's last ~20 seconds match a playbook argument, show its answer right away.
   const ready = (() => {
     if (!playbookNow.length) return null;
@@ -1619,7 +1619,11 @@ export default function Home() {
           <button className="btn" onClick={() => { setFact(null); setFactErr(""); setScreen("fact"); }}>✓ Fact check something</button>
         </div>
         <button className="btn style-link" onClick={() => setScreen("style")}>
-          🎯 My debate style <span>{prefs.tone} · {prefs.length} · {prefs.style}{prefs.language !== "English" ? ` · ${prefs.language}` : ""}{prefs.beliefs ? " · ✓ Beliefs" : ""}</span>
+          🎯 My style &amp; position{" "}
+          <span>
+            {prefs.politics !== "Not set" ? `${prefs.politics} · ` : "⚠ Set your position · "}
+            {prefs.tone} · {prefs.length} · {prefs.style}{prefs.language !== "English" ? ` · ${prefs.language}` : ""}{prefs.beliefs ? " · ✓ Beliefs" : ""}
+          </span>
         </button>
         <Link className="btn hist-link" href="/history">🕘 Past debates</Link>
         <div className="row account-row">
@@ -1701,9 +1705,32 @@ export default function Home() {
         <header>
           <button className="link" onClick={() => setScreen("setup")}>← Back</button>
         </header>
-        <h1 className="screen-title">My debate style</h1>
-        <p className="sub">Tap to choose. ★ Best = what works for most debaters. Saved automatically.</p>
+        <h1 className="screen-title">My style &amp; position</h1>
+        <p className="sub">Tap to choose. Saved to your account and used for every answer in every debate, on any device.</p>
         <div className="card stack">
+          <div>
+            <label>My political position</label>
+            <div className="chips">
+              {POLITICS.map((o) => (
+                <button key={o} className={`chip${prefs.politics === o ? " on" : ""}`} onClick={() => setPref({ politics: o })}>
+                  {o}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div>
+            <label>In my own words (optional)</label>
+            <textarea
+              className="beliefs"
+              value={prefs.beliefs}
+              onChange={(e) => setPref({ beliefs: e.target.value })}
+              maxLength={BELIEFS_MAX}
+              placeholder="e.g. Pro-life Christian, small government, strong on the border. Or your faith and the values you care about most."
+            />
+            <p className="hint" style={{ margin: "4px 0 0" }}>
+              Every comeback, ready answer, talking point and prep sheet argues from this. Fact checks stay neutral. {prefs.beliefs.length}/{BELIEFS_MAX}
+            </p>
+          </div>
           <Group label="Tone" options={TONES} value={prefs.tone} help={TONE_HELP} best="Sharp" onPick={(tone) => setPref({ tone })} />
           <Group label="Comeback length" options={LENGTHS} value={prefs.length} best="Short" onPick={(length) => setPref({ length })} />
           <Group label="Style" options={STYLES} value={prefs.style} help={STYLE_HELP} best="Mix" onPick={(style) => setPref({ style })} />
@@ -1720,19 +1747,6 @@ export default function Home() {
             <select value={prefs.language} onChange={(e) => setPref({ language: e.target.value })}>
               {LANGUAGES.map((l) => <option key={l}>{l}</option>)}
             </select>
-          </div>
-          <div>
-            <label>What I believe (optional)</label>
-            <textarea
-              className="beliefs"
-              value={prefs.beliefs}
-              onChange={(e) => setPref({ beliefs: e.target.value })}
-              maxLength={BELIEFS_MAX}
-              placeholder="Your faith, your politics, the values you care about most. In your own words."
-            />
-            <p className="hint" style={{ margin: "4px 0 0" }}>
-              A sentence or two. Comebacks, talking points and prep will argue from this. {prefs.beliefs.length}/{BELIEFS_MAX}
-            </p>
           </div>
           <div>
             <label>Anything to avoid? (optional)</label>
@@ -1853,13 +1867,13 @@ export default function Home() {
   // Their likely arguments are buttons; a tap shows the ready answer at once. "They replied" shows their
   // likely replies to that answer (fetched in the background while the answer is on screen).
   const card = trail.at(-1) ?? null;
-  const nextKey = (c: Card) => `${norm(topic)}|${norm(side)}|${norm(c.they)}|${norm(plain(c.kill))}`;
+  const nextKey = (c: Card) => `${norm(topic)}|${norm(side)}|${norm(c.they)}|${norm(plain(c.kill))}|${voiceKey(prefs)}`;
   const loadNext = (c: Card) => {
     if (!c.kill || c.streaming || c.err) return;
     const k = nextKey(c);
     if (nextSets[k] && nextSets[k] !== "error") return;
     setNextSets((m) => ({ ...m, [k]: "loading" }));
-    api<{ items: PlayItem[] }>("/api/playbook", { topic, side, after: { they_say: c.they, answer: plain(c.kill) } })
+    api<{ items: PlayItem[] }>("/api/playbook", { topic, side, prefs, after: { they_say: c.they, answer: plain(c.kill) } })
       .then((r) => setNextSets((m) => ({ ...m, [k]: r.items })))
       .catch(() => setNextSets((m) => ({ ...m, [k]: "error" })));
   };
