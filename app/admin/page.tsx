@@ -278,6 +278,8 @@ function UsersTab({ call }: { call: Call }) {
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(0);
   const [openId, setOpenId] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [invVersion, setInvVersion] = useState(0);
   const path = `/api/admin/users?page=${page}${query ? `&q=${encodeURIComponent(query)}` : ""}`;
   const { data, err, busy, load } = useLoad<UserPage>(call, path);
 
@@ -293,6 +295,7 @@ function UsersTab({ call }: { call: Call }) {
     <>
       <div className="adm-bar">
         <input className="adm-search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search by email or name" />
+        <button className="btn small teal" onClick={() => setAdding(true)}>+ Invite</button>
         <Refresh busy={busy} onClick={load} />
       </div>
       {err && <p className="error">{err}</p>}
@@ -325,6 +328,8 @@ function UsersTab({ call }: { call: Call }) {
         </div>
       )}
       {open && <UserPanel u={open} call={call} onClose={() => setOpenId(null)} onDone={load} />}
+      <PendingInvites call={call} version={invVersion} />
+      {adding && <AddUserPanel call={call} onClose={() => setAdding(false)} onDone={() => setInvVersion((v) => v + 1)} />}
     </>
   );
 }
@@ -421,6 +426,114 @@ function UserPanel({ u, call, onClose, onDone }: { u: User; call: Call; onClose:
         </div>
         {msg && <p className="adm-ok">✓ {msg}</p>}
         {err && <p className="error">{err}</p>}
+      </div>
+    </div>
+  );
+}
+
+type Invite = { id: string; email: string; createdAt: number; plan: PlanId; mode: "free" | "pay" | "gift" };
+const inviteHow = (i: { plan: PlanId; mode: string }) =>
+  i.mode === "pay" ? `Pays for ${PLAN_NAME[i.plan]}` : i.mode === "gift" ? `${PLAN_NAME[i.plan]} free` : "Free plan";
+
+function PendingInvites({ call, version }: { call: Call; version: number }) {
+  const { data, load } = useLoad<{ invites: Invite[] }>(call, `/api/admin/invites?v=${version}`);
+  const [busy, setBusy] = useState("");
+  if (!data || data.invites.length === 0) return null;
+  return (
+    <div className="card" style={{ marginTop: 14 }}>
+      <h2>Invites not used yet</h2>
+      {data.invites.map((i) => (
+        <div key={i.id} className="adm-invite">
+          <div style={{ minWidth: 0 }}>
+            <div className="adm-email">{i.email}</div>
+            <div className="hint">{inviteHow(i)} · sent {ago(i.createdAt)}</div>
+          </div>
+          <button className="btn small" disabled={busy === i.id} onClick={async () => {
+            setBusy(i.id);
+            try { await call("/api/admin/invites", { revoke: i.id }); await load(); } finally { setBusy(""); }
+          }}>{busy === i.id ? "…" : "Cancel"}</button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function AddUserPanel({ call, onClose, onDone }: { call: Call; onClose: () => void; onDone: () => void }) {
+  const [email, setEmail] = useState("");
+  const [mode, setMode] = useState<"pay" | "gift" | "free">("pay");
+  const [plan, setPlan] = useState<PlanId>("mid");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [done, setDone] = useState("");
+
+  const submit = async () => {
+    setBusy(true);
+    setErr("");
+    try {
+      await call("/api/admin/invites", { email, plan: mode === "free" ? "free" : plan, mode });
+      setDone(email.trim().toLowerCase());
+      onDone();
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const MODES: [typeof mode, string, string][] = [
+    ["pay", "They pay", "After signing up they go straight to the payment page for the plan you pick."],
+    ["gift", "Free gift", "They get the plan you pick for free, no payment. For friends, testers or creators."],
+    ["free", "Free plan", "They start on Free (5 fact checks, 2 prep sheets, no live help) and can upgrade later."],
+  ];
+
+  return (
+    <div className="adm-sheet-bg" onClick={onClose}>
+      <div className="adm-sheet" onClick={(e) => e.stopPropagation()}>
+        <div className="adm-top">
+          <div className="adm-email" style={{ fontSize: 17 }}>Invite someone</div>
+          <button className="x" onClick={onClose} aria-label="Close">×</button>
+        </div>
+        {done ? (
+          <>
+            <p className="adm-ok">✓ Invite emailed to {done}.</p>
+            <p className="hint">They tap the link in the email, make their account, and {mode === "pay" ? `land on the payment page for ${PLAN_NAME[plan]}.` : mode === "gift" ? `get ${PLAN_NAME[plan]} free.` : "start on Free."} The invite works for 30 days. It shows under “Invites not used yet” until they sign up.</p>
+            <div className="adm-actions">
+              <button className="btn small teal" onClick={() => { setDone(""); setEmail(""); }}>Invite another</button>
+              <button className="btn small" onClick={onClose}>Done</button>
+            </div>
+          </>
+        ) : (
+          <form className="stack" onSubmit={(e) => { e.preventDefault(); submit(); }}>
+            <div>
+              <label>Their email</label>
+              <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@example.com" autoFocus required />
+            </div>
+            <div>
+              <label>How they join</label>
+              <div className="adm-modes">
+                {MODES.map(([m, title, text]) => (
+                  <button type="button" key={m} className={`adm-mode${mode === m ? " on" : ""}`} onClick={() => setMode(m)}>
+                    <b>{title}</b><span>{text}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+            {mode !== "free" && (
+              <div>
+                <label>Plan</label>
+                <div className="adm-actions">
+                  {(["mid", "premium"] as PlanId[]).map((p) => (
+                    <button type="button" key={p} className={`chip${plan === p ? " on" : ""}`} onClick={() => setPlan(p)}>
+                      {PLAN_NAME[p]} {p === "mid" ? "$14.99" : "$29"}/mo
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            <button className="btn primary big" disabled={busy || !email.trim()}>{busy ? "Sending…" : "Send invite"}</button>
+            {err && <p className="error">{err}</p>}
+          </form>
+        )}
       </div>
     </div>
   );

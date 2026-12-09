@@ -221,6 +221,75 @@ export async function listUsers(opts: { q?: string; page?: number; perPage?: num
   return { users, total: res.totalCount, page, perPage };
 }
 
+// ---------- invite a user ----------
+
+export const giftKey = (email: string) => `gift:email:${email.toLowerCase()}`;
+
+export type InviteMode = "free" | "pay" | "gift";
+
+/**
+ * Emails someone an invite (sent by Clerk). The link opens our sign-up page; after signing up:
+ *  - "pay": they go straight to Stripe checkout for the chosen plan,
+ *  - "gift": the chosen plan is given free (applied the first time they open the app),
+ *  - "free": they start on Free.
+ */
+export async function inviteUser(a: { email: string; plan: PlanId; mode: InviteMode; origin: string }) {
+  const clerk = await clerkClient();
+  const plan = a.mode === "free" ? "free" : a.plan;
+  const q = a.mode === "pay" && plan !== "free" ? `?plan=${plan}` : "";
+  if (a.mode === "gift" && plan !== "free") await redis().set(giftKey(a.email), plan, { ex: 60 * 60 * 24 * 31 });
+  const inv = await clerk.invitations.createInvitation({
+    emailAddress: a.email,
+    redirectUrl: `${a.origin}/join${q}`,
+    notify: true,
+    expiresInDays: 30,
+    publicMetadata: { invitedPlan: plan, invitedAs: a.mode },
+  });
+  const how = a.mode === "pay" ? `to sign up and pay for ${PLANS[plan].name}` : a.mode === "gift" ? `with ${PLANS[plan].name} free` : "on the Free plan";
+  await logAction(`Invited ${a.email} ${how}`);
+  return inv.id;
+}
+
+/** Invites sent but not yet used. */
+export async function pendingInvites() {
+  const clerk = await clerkClient();
+  const res = await clerk.invitations.getInvitationList({ status: "pending", limit: 50 });
+  return res.data.map((i) => ({
+    id: i.id,
+    email: i.emailAddress,
+    createdAt: i.createdAt,
+    plan: ((i.publicMetadata as { invitedPlan?: string })?.invitedPlan ?? "free") as PlanId,
+    mode: ((i.publicMetadata as { invitedAs?: string })?.invitedAs ?? "free") as InviteMode,
+  }));
+}
+
+export async function revokeInvite(id: string) {
+  const clerk = await clerkClient();
+  const inv = await clerk.invitations.revokeInvitation(id);
+  await redis().del(giftKey(inv.emailAddress));
+  await logAction(`Cancelled the invite for ${inv.emailAddress}`);
+}
+
+/** Called when an invited person first opens the app: applies a gifted plan waiting for their email. */
+export async function claimGift(uid: string, email: string) {
+  const r = redis();
+  const plan = await r.get<string>(giftKey(email));
+  if (!plan || !(plan in PLANS) || plan === "free") return null;
+  await r.set(overrideKey(uid), plan);
+  await r.del(giftKey(email), `plan:${uid}`);
+  await logAction(`${email} joined and got the ${PLANS[plan as PlanId].name} plan free`);
+  return plan as PlanId;
+}
+
+/** Turns Clerk's error into plain words. */
+export function clerkErrorText(err: unknown): string {
+  const e = err as { errors?: { code?: string; longMessage?: string; message?: string }[]; message?: string };
+  const first = e?.errors?.[0];
+  if (first?.code === "form_identifier_exists") return "Someone already has an account or a waiting invite with that email.";
+  if (first?.code?.includes("email")) return first.longMessage || "That email address doesn't look right.";
+  return first?.longMessage || first?.message || e?.message || "Couldn't send the invite.";
+}
+
 // ---------- per-user controls ----------
 
 export type UserAction =
