@@ -32,7 +32,8 @@ export default function AcceptTerms({ version, onDone, onSignOut }: { version: s
       <p className="sub">Please read and accept our Terms of Service and Privacy Policy.</p>
       <div className="card stack">
         <ul className="hint" style={{ margin: 0, paddingLeft: 18, fontSize: 14 }}>
-          <li>AI answers can be wrong. They are not advice, and you are responsible for what you say.</li>
+          <li>For educational purposes only. Not legal advice, and no lawyer-client relationship.</li>
+          <li>AI answers can be wrong. You use them at your own risk and are responsible for what you say.</li>
           <li>We save what you send to the AI and its answers for 3 months, and our team can read them.</li>
           <li>We may report illegal activity to the authorities.</li>
           <li>You must be 18 or older. Disputes go to individual arbitration.</li>

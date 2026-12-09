@@ -21,7 +21,7 @@ export default function Terms() {
         Service in any way, you accept these Terms and our <Link href="/privacy">Privacy Policy</Link>. If you do not agree, do not use the Service.
       </p>
       <p className="legal-box">
-        PLEASE READ SECTIONS 8 (NO WARRANTIES), 9 (LIMITATION OF LIABILITY), 10 (INDEMNITY) AND 14 (ARBITRATION AND CLASS ACTION
+        PLEASE READ SECTIONS 3 (EDUCATIONAL USE ONLY, NOT LEGAL ADVICE), 8 (NO WARRANTIES), 9 (LIMITATION OF LIABILITY), 10 (INDEMNITY) AND 14 (ARBITRATION AND CLASS ACTION
         WAIVER) CAREFULLY. THEY LIMIT OUR LIABILITY AND REQUIRE YOU TO RESOLVE DISPUTES WITH US THROUGH INDIVIDUAL ARBITRATION,
         NOT A JURY TRIAL OR CLASS ACTION.
       </p>
@@ -41,13 +41,25 @@ export default function Terms() {
         use it with. You must follow the rules of every platform you use.
       </p>
 
-      <h2>3. AI Output is not advice and may be wrong</h2>
+      <h2>3. Educational use only. Not legal or professional advice</h2>
+      <p className="legal-box">
+        <b>THE SERVICE AND ALL AI OUTPUT ARE FOR EDUCATIONAL AND INFORMATIONAL PURPOSES ONLY.</b> Nothing in the Service is legal
+        advice. {CO} is not a law firm, does not provide legal services, and is not your lawyer. Using the Service, reading AI Output,
+        or emailing us does NOT create an attorney-client relationship, or any other professional, fiduciary or confidential
+        relationship, between you and {CO} or anyone else. If you need legal advice, talk to a licensed attorney in your area. You use
+        all information from the Service at your own risk, and to the fullest extent allowed by law, the Company Parties (defined in
+        Section 8) cannot be held responsible or liable for anything you do, or do not do, based on it.
+      </p>
       <p>
         AI Output is generated automatically by third-party AI models and may be inaccurate, incomplete, outdated, offensive,
         biased or misleading, even when it cites sources or sounds confident. Fact checks may be wrong. AI Output is NOT legal,
         medical, financial, religious, political, professional or any other kind of advice, and is not a statement of our views.
-        You must check anything important yourself before relying on it, saying it or publishing it. You use AI Output entirely at
-        your own risk.
+        You must check anything important yourself before relying on it, saying it or publishing it.
+      </p>
+
+      <h2>3A. AI Output may be wrong</h2>
+      <p>
+        You use AI Output entirely at your own risk. We do not check AI Output before you see it.
       </p>
 
       <h2>4. You are responsible for what you say and do</h2>
@@ -149,7 +161,7 @@ export default function Terms() {
       <h2>12. Ending your use</h2>
       <p>
         You may stop using the Service and close your account at any time. We may suspend or end your access at any time. Sections
-        3, 4, 7 through 11 and 13 through 16 survive after these Terms end.
+        3, 3A, 4, 7 through 11 and 13 through 16 survive after these Terms end.
       </p>
 
       <h2>13. Governing law</h2>
