@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { logAi } from "@/lib/audit";
 import { beliefsText, cleanPrefs } from "@/lib/prefs";
 import { SMART_MODEL, clip, costOf, errorResponse, getClient, isDemo } from "@/lib/server";
 import { allow } from "@/lib/guard";
@@ -56,6 +57,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "The AI couldn't prepare that topic." }, { status: 422 });
     }
     const sheet = res.content.map((b) => (b.type === "text" ? b.text : "")).join("");
+    await logAi(who.uid, "prep", { topic, side, notes }, sheet);
     return NextResponse.json({ sheet });
   } catch (err) {
     await refund(who.uid, "prep").catch(console.error);

@@ -1,5 +1,6 @@
 // Post-debate scorecard: what worked, what was missed, and what to say next time.
 import { NextResponse } from "next/server";
+import { logAi } from "@/lib/audit";
 import { z } from "zod";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { SMART_MODEL, clip, costOf, errorResponse, getClient, isDemo } from "@/lib/server";
@@ -54,6 +55,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Couldn't score that debate." }, { status: 422 });
     }
     const c = res.parsed_output;
+    await logAi(who.uid, "scorecard", { topic, side, transcript }, c);
     const list = (a: string[], n: number) => a.filter((x) => x.trim()).slice(0, n).map((x) => x.slice(0, 300));
     return NextResponse.json({
       card: { grade: c.grade.slice(0, 3), verdict: c.verdict.slice(0, 300), worked: list(c.worked, 3), missed: list(c.missed, 3), next_time: list(c.next_time, 3) },

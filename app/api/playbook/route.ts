@@ -2,6 +2,7 @@
 // answer. Made once per topic and side, then shared by everyone from the cache, so it shows instantly.
 import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
+import { logAi } from "@/lib/audit";
 import { z } from "zod";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { LIVE_MODEL, clip, costOf, errorResponse, getClient, isDemo } from "@/lib/server";
@@ -98,6 +99,7 @@ export async function POST(req: Request) {
       corner: (i.corner ?? "").slice(0, 200),
     }));
     await redis().set(key, items, { ex: KEEP_SECONDS }).catch(console.error);
+    await logAi(who.uid, "playbook", { topic, side }, items);
     return NextResponse.json({ items });
   } catch (err) {
     return errorResponse(err);

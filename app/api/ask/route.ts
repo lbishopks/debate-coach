@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { logAi } from "@/lib/audit";
 import type Anthropic from "@anthropic-ai/sdk";
 import { cleanPrefs, comebackStyleText } from "@/lib/prefs";
 import { LIVE_MODEL, clip, costOf, errorResponse, getClient, isDemo } from "@/lib/server";
@@ -122,9 +123,11 @@ export async function POST(req: Request) {
     }
     await addCost(who.uid, spent).catch(console.error);
     if (!res || res.stop_reason === "refusal") {
+      await logAi(who.uid, "ask", { kind, topic, side, heard, question }, `(no answer: ${res?.stop_reason})`);
       return NextResponse.json({ error: "The AI couldn't answer that one." }, { status: 422 });
     }
     const { text, sources } = textAndSources(res.content, 3);
+    await logAi(who.uid, "ask", { kind, topic, side, heard, question }, { answer: text, sources });
     return NextResponse.json({ question, ...parse(text), sources });
   } catch (err) {
     return errorResponse(err);
@@ -177,10 +180,14 @@ function streamAnswer(uid: string, question: string, kind: Kind, topic: string, 
           messages.push({ role: "assistant", content: res.content });
         }
         await addCost(uid, spent).catch(console.error);
-        if (!res || res.stop_reason === "refusal") send({ t: "error", error: "The AI couldn't answer that one." });
+        if (!res || res.stop_reason === "refusal") {
+          send({ t: "error", error: "The AI couldn't answer that one." });
+          await logAi(uid, "ask", { kind, topic, side, heard, question }, `(no answer: ${res?.stop_reason})`);
+        }
         else {
           const { text, sources } = textAndSources(res.content, 3);
           send({ t: "done", question, ...parse(text), sources });
+          await logAi(uid, "ask", { kind, topic, side, heard, question }, { answer: text, sources });
         }
       } catch (err) {
         await addCost(uid, spent + costOf(LIVE_MODEL, partial)).catch(console.error);

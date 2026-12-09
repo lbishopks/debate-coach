@@ -3,6 +3,7 @@ import { auth } from "@clerk/nextjs/server";
 import { NextResponse } from "next/server";
 import { getPlan } from "@/lib/billing";
 import { isDisabled, switches } from "@/lib/flags";
+import { acceptedTerms } from "@/lib/legal";
 import { COMEBACKS_PER_MINUTE, PLANS, type Meter, type Plan } from "@/lib/plans";
 import { headers } from "next/headers";
 import { addCost, chargeLive, consume, freeUseByIp, getUsage, rateLimit, spentToday } from "@/lib/store";
@@ -50,6 +51,9 @@ export async function allow(m: Meter, opts: { chargeTime?: boolean } = {}): Prom
   if (who instanceof NextResponse) return who;
   const { uid, plan } = who;
   try {
+    if (!(await acceptedTerms(uid))) {
+      return deny("Please accept the Terms of Service and Privacy Policy first. Reload the app to see them.", 403, { needTerms: true });
+    }
     const limit = plan.limits[m];
     if (limit <= 0) {
       return deny(`${WHAT[m][0].toUpperCase() + WHAT[m].slice(1)} is on the paid plans. Upgrade to use it.`, 402, { upgrade: true });
