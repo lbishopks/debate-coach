@@ -19,6 +19,9 @@ AI help for live debaters: TikTok, YouTube, Twitch, X Spaces, Discord, podcasts 
 - Error alerts (optional): add Sentry from the Vercel Marketplace. It sets `NEXT_PUBLIC_SENTRY_DSN`; crashes on the server or in the browser are then emailed to the Sentry account owner. Without it, nothing is sent.
 - Each signed-in user's settings (debate style, beliefs, Ask/Auto mode, pins, typed arguments, recent topics) are saved to their account in Redis (`prefs:{userId}`, list of keys in `lib/settings.ts`), so they follow the user to a new device. Debate history is already per account (`lib/debates.ts`).
 
+## Live address
+- The app lives at https://thedebate.app (www redirects there). Logins use Clerk's production instance on that domain, so sign-in only works there; preview links keep using Clerk's test instance.
+
 ## Accounts, plans and limits
 - People sign up with Clerk. Everything that costs money needs an account.
 - Plans and monthly limits are in `lib/plans.ts` (Free / Mid $14.99 / Premium $29). Change numbers there only.
