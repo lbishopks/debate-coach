@@ -627,3 +627,5 @@ textarea.beliefs { min-height: 70px; }
 .terms-gate input[type="checkbox"] { width: 24px; height: 24px; flex-shrink: 0; margin-top: 2px; accent-color: var(--accent); }
 .terms-gate a, .legal-links a { color: var(--accent2); }
 .legal-links { text-align: center; margin-top: 18px; }
+.adm .tabs { overflow-x: auto; }
+.adm .tabs button { flex: 1 0 auto; white-space: nowrap; padding-left: 10px; padding-right: 10px; }

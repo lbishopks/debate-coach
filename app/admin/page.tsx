@@ -46,7 +46,7 @@ type UserPage = { users: User[]; total: number; page: number; perPage: number };
 type Switches = { paused: boolean; dailyLimit: number; dailyLimitIsCustom: boolean; defaultDailyLimit: number; log: { t: number; text: string }[] };
 
 type Tab = "overview" | "users" | "logs" | "feedback" | "switches";
-const TABS: [Tab, string][] = [["overview", "Overview"], ["users", "Users"], ["logs", "Debate logs"], ["feedback", "Feedback"], ["switches", "Switches"]];
+const TABS: [Tab, string][] = [["overview", "Overview"], ["users", "Users"], ["logs", "Logs"], ["feedback", "Feedback"], ["switches", "Switches"]];
 
 const money = (n: number) => (n < 0 ? "−" : "") + "$" + Math.abs(n).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const day = (t: number) => new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });

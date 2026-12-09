@@ -16,15 +16,27 @@ const KIND: Record<string, string> = {
 };
 const when = (t: number) => new Date(t).toLocaleString(undefined, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
 
-/** Pretty-prints the stored JSON so it reads like a conversation, not code. */
+/** Turns stored JSON into plain lines so it reads like a conversation, not code. */
+function lines(v: unknown, indent = ""): string[] {
+  if (v === null || v === undefined || v === "" || v === false) return [];
+  if (typeof v !== "object") return [`${indent}${String(v)}`];
+  const kt = v as { kind?: unknown; text?: unknown };
+  if (!Array.isArray(v) && Object.keys(v).length === 2 && typeof kt.kind === "string" && typeof kt.text === "string") return [`${indent}${kt.kind}: ${kt.text}`];
+  if (Array.isArray(v)) return v.flatMap((x) => {
+    const l = lines(x, indent + "  ");
+    return l.length ? [`${indent}- ${l[0].trimStart()}`, ...l.slice(1)] : [];
+  });
+  return Object.entries(v as Record<string, unknown>).flatMap(([k, x]) => {
+    const l = lines(x, indent + "  ");
+    if (!l.length) return [];
+    if (typeof x !== "object") return [`${indent}${k}: ${l.join(" ").trim()}`];
+    return [`${indent}${k}:`, ...l];
+  });
+}
 function readable(s: string) {
   try {
     const o = JSON.parse(s);
-    if (typeof o === "string") return o;
-    return Object.entries(o)
-      .filter(([, v]) => v !== "" && v !== null && v !== false && !(Array.isArray(v) && !v.length))
-      .map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v, null, 1)}`)
-      .join("\n");
+    return typeof o === "string" ? o : lines(o).join("\n");
   } catch {
     return s;
   }

@@ -6,7 +6,7 @@ import { LOG_DAYS, loggedUsers, readLogs } from "@/lib/audit";
 export const dynamic = "force-dynamic";
 
 /** Emails for a set of user ids (Clerk), so logs show who said what. */
-async function emails(ids: string[]): Promise<Record<string, string>> {
+async function emails(ids: string[]): Promise<Record<string, string> | null> {
   const out: Record<string, string> = {};
   const uniq = [...new Set(ids)].filter(Boolean);
   if (!uniq.length) return out;
@@ -18,6 +18,7 @@ async function emails(ids: string[]): Promise<Record<string, string>> {
     }
   } catch (err) {
     console.error(err);
+    return null; // couldn't ask Clerk: show user ids instead
   }
   return out;
 }
@@ -34,12 +35,12 @@ export async function GET(req: Request) {
     if (u.searchParams.get("users")) {
       const users = await loggedUsers(200);
       const em = await emails(users.map((x) => x.uid));
-      return NextResponse.json({ days: LOG_DAYS, users: users.map((x) => ({ ...x, email: em[x.uid] ?? "(deleted user)" })) });
+      return NextResponse.json({ days: LOG_DAYS, users: users.map((x) => ({ ...x, email: em ? (em[x.uid] ?? `(deleted user) ${x.uid}`) : x.uid })) });
     }
     const uid = u.searchParams.get("uid")?.slice(0, 100) || undefined;
     const before = Number(u.searchParams.get("before")) || undefined;
     const { entries, more } = await readLogs({ uid, before, limit: 50 });
-    return NextResponse.json({ days: LOG_DAYS, entries, more, emails: await emails(entries.map((e) => e.uid)) });
+    return NextResponse.json({ days: LOG_DAYS, entries, more, emails: (await emails(entries.map((e) => e.uid))) ?? {} });
   } catch (err) {
     console.error(err);
     return NextResponse.json({ error: "Couldn't load debate logs. " + ((err as Error).message || "") }, { status: 502 });
