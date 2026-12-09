@@ -1,9 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { onSettingSynced, settingChanged } from "@/lib/syncClient";
 import { UserButton, useAuth, useClerk } from "@clerk/nextjs";
 import AcceptTerms from "@/components/AcceptTerms";
 import Link from "next/link";
+import { SourceCheckButton, looksLikeUrl, type SourceInput } from "@/components/SourceCheck";
 import { CopyCard, FactResult, Rich, ScorecardView, type ScorecardData, Sheet, SheetExport, copyText, plain, type Fact } from "@/components/Cards";
 import { FeedbackProvider, Vote } from "@/components/Feedback";
 import { BigAnswer, CHANNEL, type BigState, liveParse } from "@/components/BigAnswer";
@@ -11,7 +13,7 @@ import { type Pin, PinButton, PinProvider, PinnedStrip } from "@/components/Pins
 import { Landing } from "@/components/Landing";
 import { HowItWorks } from "@/components/HowItWorks";
 import { DeepgramListener, type Segment } from "@/lib/deepgram";
-import { BELIEFS_MAX, DEFAULT_PREFS, LANGUAGES, LENGTHS, STYLES, STYLE_HELP, TONES, TONE_HELP, type Prefs, cleanPrefs } from "@/lib/prefs";
+import { BELIEFS_MAX, DEFAULT_PREFS, LANGUAGES, LENGTHS, POLITICS, STYLES, STYLE_HELP, TONES, TONE_HELP, type Prefs, cleanPrefs, voiceKey } from "@/lib/prefs";
 import { type Debate, type DebateSummary, getDebate, listDebates, newDebateId, saveDebate } from "@/lib/history";
 
 type Comeback = { kind: string; text: string };
@@ -53,10 +55,12 @@ function useSaved(key: string, initial: string) {
   useEffect(() => {
     const s = localStorage.getItem(key);
     if (s !== null) setV(s);
+    return onSettingSynced(key, setV); // newer value from the user's account
   }, [key]);
   const set = (x: string) => {
     setV(x);
     localStorage.setItem(key, x);
+    settingChanged();
   };
   return [v, set] as const;
 }
@@ -906,6 +910,47 @@ export default function Home() {
     }
   };
 
+  // ----- Check a link or file (PDF / Word) -----
+  const [srcBusy, setSrcBusy] = useState("");
+  const runSource = async (input: SourceInput) => {
+    setSrcBusy(input.file ? input.file.name : input.url || "link");
+    setFactErr("");
+    setFactUpgrade(false);
+    setFact(null);
+    const askedIn = screen === "live" ? debateRef.current?.id : undefined;
+    try {
+      const form = new FormData();
+      if (input.file) form.append("file", input.file);
+      if (input.url) form.append("url", input.url);
+      form.append("topic", topic);
+      form.append("side", side);
+      form.append("prefs", JSON.stringify(prefs));
+      const res = await fetch("/api/checksource", { method: "POST", body: form });
+      const data = await res.json().catch(() => ({ error: res.status === 413 ? `That file is too big.` : "Bad response from server." }));
+      if (!res.ok) throw new ApiError(data.error || "Request failed.", Boolean(data.upgrade));
+      setDemo(Boolean(data.demo));
+      const src = data.src as NonNullable<Fact["src"]>;
+      const f: Fact = {
+        claim: `${src.kind === "link" ? "🔗" : "📄"} ${src.name}${src.summary ? `: ${src.summary}` : ""}`,
+        verdict: `${src.reliability} RELIABILITY`,
+        key: src.bias || undefined,
+        why: [src.comeback, ...src.claims.map((c) => `${c.verdict}: ${c.text}`)].filter(Boolean).join("\n"),
+        sources: data.sources ?? [],
+        src,
+        url: data.url,
+      };
+      if (askedIn) ownerRef.current.set(f, askedIn);
+      else saveSingle("fact", f.claim, { facts: [{ t: Date.now(), claim: f.claim, verdict: f.verdict, key: f.key, why: f.why, sources: f.sources, src: f.src, url: f.url }] });
+      setFact(f);
+    } catch (e) {
+      setFactErr((e as Error).message);
+      setFactUpgrade(e instanceof ApiError && e.upgrade);
+    } finally {
+      setSrcBusy("");
+      refreshMe();
+    }
+  };
+
   // ----- Quick question (live screen) -----
   type AskKind = "question" | "argument";
   type AskAnswer = { id: number; kind: AskKind; question: string; answer: string; points: string[]; date: string; sources: { title: string; url: string; age?: string }[]; demo?: boolean };
@@ -975,7 +1020,7 @@ export default function Home() {
     // Only follow new answers when the user is already at the bottom, so reading older ones isn't interrupted.
     const el = chatRef.current;
     if (el && chatStickRef.current) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-  }, [askLog.length, batches.length, factLog.length, youLog.length, usedLog.length, big?.text, liveBusy, factBusy]);
+  }, [askLog.length, batches.length, factLog.length, youLog.length, usedLog.length, big?.text, liveBusy, factBusy, srcBusy]);
 
   const popAliveRef = useRef(0); // last ping from a pop-out window
   const bigRef = useRef<BigState | null>(null);
@@ -1256,12 +1301,12 @@ export default function Home() {
   useEffect(() => {
     // Also on the setup screen, so their arguments are ready the moment the debate starts.
     if ((screen !== "live" && screen !== "setup") || !topic.trim() || !me || me.limits.live <= 0) return;
-    const key = `${norm(topic)}|${norm(side)}`;
+    const key = `${norm(topic)}|${norm(side)}|${voiceKey(prefs)}`;
     if (playbook?.key === key) return;
     const have = playCacheRef.current.get(key);
     if (have) return void setPlaybook({ key, items: have });
     const id = setTimeout(() => {
-      api<{ items: PlayItem[] }>("/api/playbook", { topic, side })
+      api<{ items: PlayItem[] }>("/api/playbook", { topic, side, prefs })
         .then((r) => {
           playCacheRef.current.set(key, r.items);
           setPlaybook({ key, items: r.items });
@@ -1270,10 +1315,11 @@ export default function Home() {
     }, 800);
     return () => clearTimeout(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [screen, topic, side, me?.limits.live]);
-  const playbookNow = playbook && playbook.key === `${norm(topic)}|${norm(side)}` ? playbook.items : [];
+  }, [screen, topic, side, me?.limits.live, prefsRaw]);
+  const playKeyNow = `${norm(topic)}|${norm(side)}|${voiceKey(prefs)}`;
+  const playbookNow = playbook && playbook.key === playKeyNow ? playbook.items : [];
   // Still waiting for their likely points (false once loaded, empty or failed).
-  const playbookPending = Boolean(me && me.limits.live > 0 && topic.trim()) && playbook?.key !== `${norm(topic)}|${norm(side)}`;
+  const playbookPending = Boolean(me && me.limits.live > 0 && topic.trim()) && playbook?.key !== playKeyNow;
   // Instant answer: if the opponent's last ~20 seconds match a playbook argument, show its answer right away.
   const ready = (() => {
     if (!playbookNow.length) return null;
@@ -1391,7 +1437,7 @@ export default function Home() {
     const d = debateRef.current;
     if (!d || !fact || loggedRef.current.has(fact) || ownerRef.current.get(fact) !== d.id) return;
     loggedRef.current.add(fact);
-    d.facts.push({ t: Date.now(), claim: fact.claim || claim, verdict: fact.verdict, key: fact.key, date: fact.date, why: fact.why, sources: fact.sources });
+    d.facts.push({ t: Date.now(), claim: fact.claim || claim, verdict: fact.verdict, key: fact.key, date: fact.date, why: fact.why, sources: fact.sources, src: fact.src, url: fact.url });
     saveHistory();
   }, [fact, screen, claim, saveHistory]);
 
@@ -1673,7 +1719,11 @@ export default function Home() {
           <button className="btn" onClick={() => { setFact(null); setFactErr(""); setScreen("fact"); }}>✓ Fact check something</button>
         </div>
         <button className="btn style-link" onClick={() => setScreen("style")}>
-          🎯 My debate style <span>{prefs.tone} · {prefs.length} · {prefs.style}{prefs.language !== "English" ? ` · ${prefs.language}` : ""}{prefs.beliefs ? " · ✓ Beliefs" : ""}</span>
+          🎯 My style &amp; position{" "}
+          <span>
+            {prefs.politics !== "Not set" ? `${prefs.politics} · ` : "⚠ Set your position · "}
+            {prefs.tone} · {prefs.length} · {prefs.style}{prefs.language !== "English" ? ` · ${prefs.language}` : ""}{prefs.beliefs ? " · ✓ Beliefs" : ""}
+          </span>
         </button>
         <Link className="btn hist-link" href="/history">🕘 Past debates</Link>
         <div className="row account-row">
@@ -1756,9 +1806,32 @@ export default function Home() {
         <header>
           <button className="link" onClick={() => setScreen("setup")}>← Back</button>
         </header>
-        <h1 className="screen-title">My debate style</h1>
-        <p className="sub">Tap to choose. ★ Best = what works for most debaters. Saved automatically.</p>
+        <h1 className="screen-title">My style &amp; position</h1>
+        <p className="sub">Tap to choose. Saved to your account and used for every answer in every debate, on any device.</p>
         <div className="card stack">
+          <div>
+            <label>My political position</label>
+            <div className="chips">
+              {POLITICS.map((o) => (
+                <button key={o} className={`chip${prefs.politics === o ? " on" : ""}`} onClick={() => setPref({ politics: o })}>
+                  {o}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div>
+            <label>In my own words (optional)</label>
+            <textarea
+              className="beliefs"
+              value={prefs.beliefs}
+              onChange={(e) => setPref({ beliefs: e.target.value })}
+              maxLength={BELIEFS_MAX}
+              placeholder="e.g. Pro-life Christian, small government, strong on the border. Or your faith and the values you care about most."
+            />
+            <p className="hint" style={{ margin: "4px 0 0" }}>
+              Every comeback, ready answer, talking point and prep sheet argues from this. Fact checks stay neutral. {prefs.beliefs.length}/{BELIEFS_MAX}
+            </p>
+          </div>
           <Group label="Tone" options={TONES} value={prefs.tone} help={TONE_HELP} best="Sharp" onPick={(tone) => setPref({ tone })} />
           <Group label="Comeback length" options={LENGTHS} value={prefs.length} best="Short" onPick={(length) => setPref({ length })} />
           <Group label="Style" options={STYLES} value={prefs.style} help={STYLE_HELP} best="Mix" onPick={(style) => setPref({ style })} />
@@ -1775,19 +1848,6 @@ export default function Home() {
             <select value={prefs.language} onChange={(e) => setPref({ language: e.target.value })}>
               {LANGUAGES.map((l) => <option key={l}>{l}</option>)}
             </select>
-          </div>
-          <div>
-            <label>What I believe (optional)</label>
-            <textarea
-              className="beliefs"
-              value={prefs.beliefs}
-              onChange={(e) => setPref({ beliefs: e.target.value })}
-              maxLength={BELIEFS_MAX}
-              placeholder="Your faith, your politics, the values you care about most. In your own words."
-            />
-            <p className="hint" style={{ margin: "4px 0 0" }}>
-              A sentence or two. Comebacks, talking points and prep will argue from this. {prefs.beliefs.length}/{BELIEFS_MAX}
-            </p>
           </div>
           <div>
             <label>Anything to avoid? (optional)</label>
@@ -1822,6 +1882,10 @@ export default function Home() {
           <button className="btn teal big" disabled={factBusy || !claim.trim()} onClick={() => { stopDictation(); runFact(claim); }}>
             {factBusy ? "Checking…" : "Check it"}
           </button>
+          <div className="src-inline">
+            <SourceCheckButton busy={!!srcBusy} onCheck={runSource} />
+            <span>{srcBusy ? `Reading ${srcBusy.slice(0, 40)}…` : "Or check a website link, PDF or Word file"}</span>
+          </div>
           {factErr && <div className="error">{factErr}</div>}
           {factUpgrade && upgradeBtn}
           {fact && <div style={{ marginTop: 6 }}><FactResult fact={fact} /></div>}
@@ -1908,13 +1972,13 @@ export default function Home() {
   // Their likely arguments are buttons; a tap shows the ready answer at once. "They replied" shows their
   // likely replies to that answer (fetched in the background while the answer is on screen).
   const card = trail.at(-1) ?? null;
-  const nextKey = (c: Card) => `${norm(topic)}|${norm(side)}|${norm(c.they)}|${norm(plain(c.kill))}`;
+  const nextKey = (c: Card) => `${norm(topic)}|${norm(side)}|${norm(c.they)}|${norm(plain(c.kill))}|${voiceKey(prefs)}`;
   const loadNext = (c: Card) => {
     if (!c.kill || c.streaming || c.err) return;
     const k = nextKey(c);
     if (nextSets[k] && nextSets[k] !== "error") return;
     setNextSets((m) => ({ ...m, [k]: "loading" }));
-    api<{ items: PlayItem[] }>("/api/playbook", { topic, side, after: { they_say: c.they, answer: plain(c.kill) } })
+    api<{ items: PlayItem[] }>("/api/playbook", { topic, side, prefs, after: { they_say: c.they, answer: plain(c.kill) } })
       .then((r) => setNextSets((m) => ({ ...m, [k]: r.items })))
       .catch(() => setNextSets((m) => ({ ...m, [k]: "error" })));
   };
@@ -2295,7 +2359,7 @@ export default function Home() {
           if (c.type === "coach") return <div key={`c${c.b.id}`} className="cl-msg ai">{coachCard(c.b, c.b === latest)}</div>;
           return (
             <div key={`f${c.t}-${i}`} className="cl-msg ai">
-              <div className="cl-label">✓ Fact check</div>
+              <div className="cl-label">{c.f.src ? "📎 Source check" : "✓ Fact check"}</div>
               <FactResult fact={c.f} />
             </div>
           );
@@ -2315,6 +2379,7 @@ export default function Home() {
         )}
         {liveBusy && <p className="thinking cl-msg"><span className="dot live" /> Getting your kill shot…</p>}
         {factBusy && <p className="thinking cl-msg"><span className="dot live" /> Checking what they said…</p>}
+        {srcBusy && <p className="thinking cl-msg"><span className="dot live" /> Reading {srcBusy.length > 40 ? srcBusy.slice(0, 40) + "…" : srcBusy} and checking it…</p>}
           </div>
         ) : view === "card" && card ? (
           <div className="tf-card">
@@ -2443,12 +2508,14 @@ export default function Home() {
               <small>{auto ? (listening ? "On" : "Off") : micLock ? "On · tap" : listening ? "Listening" : dgAvailable ? "Hold" : "Tap"}</small>
             </button>
           )}
+          <SourceCheckButton busy={!!srcBusy} onCheck={(x) => { setView("log"); runSource(x); }} />
           <input value={ask} onChange={(e) => setAsk(e.target.value)} placeholder={view === "card" || view === "next" ? "What did they say back?" : "Something new? Type what they said…"} enterKeyHint="send" maxLength={600} />
           <button className="cl-send" disabled={rebutBusy || !ask.trim()} aria-label="Get my answer">{rebutBusy ? "…" : "➤"}</button>
         </form>
         {ask.trim() && (
           <div className="tf-also">
             <span>Or:</span>
+            {looksLikeUrl(ask) && <button disabled={!!srcBusy} onClick={() => { setView("log"); runSource({ url: ask.trim() }); setAsk(""); }}>🔗 Check this link</button>}
             <button disabled={!!askBusy} onClick={() => { setView("log"); askNow("question"); }}>❓ Ask this</button>
             <button disabled={!!askBusy} onClick={() => { setView("log"); askNow("argument"); }}>💪 Make my point stronger</button>
             <button disabled={factBusy} onClick={() => { setView("log"); setClaim(ask.trim()); runFact(ask.trim()); setAsk(""); }}>✓ Fact check</button>

@@ -608,6 +608,31 @@ textarea.beliefs { min-height: 70px; }
 .setup-steps { margin: 0 0 14px; padding-left: 20px; color: var(--muted); font-size: 15px; line-height: 1.6; }
 .setup-steps b { color: var(--text); }
 .hw-overlay { position: fixed; inset: 0; z-index: 40; max-width: none !important; background: var(--bg); overflow-y: auto; padding: 12px max(16px, calc((100vw - 520px) / 2)); }
+
+/* Check a link or file (📎) */
+.cl-clip { flex: none; width: 46px; height: 46px; border-radius: 50%; border: 2px solid var(--line); background: var(--panel2); font-size: 20px; cursor: pointer; color: inherit; }
+.cl-clip:disabled { opacity: .5; }
+.src-sheet-bg { position: fixed; inset: 0; background: rgba(0,0,0,.55); z-index: 60; display: flex; align-items: flex-end; justify-content: center; }
+.src-sheet { width: 100%; max-width: 560px; background: var(--panel); border: 1px solid var(--line); border-radius: 18px 18px 0 0; padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); }
+@media (min-width: 700px) { .src-sheet-bg { align-items: center; } .src-sheet { border-radius: 18px; } }
+.src-sheet-top { display: flex; justify-content: space-between; align-items: center; font-size: 18px; }
+.src-sheet-top .x { background: none; border: none; color: inherit; font-size: 26px; cursor: pointer; }
+.src-row { display: flex; gap: 8px; }
+.src-row input { flex: 1; min-width: 0; font-size: 16px; }
+.src-row .btn { flex: none; width: auto; margin: 0; }
+.src-or { text-align: center; color: var(--muted); font-size: 13px; margin: 10px 0; }
+.src-file { width: 100%; margin: 0; }
+.src-note { margin: 10px 0 0; font-size: 12px; }
+.src-check .src-head { display: flex; gap: 10px; align-items: center; margin-bottom: 8px; }
+.src-check .src-icon { font-size: 24px; }
+.src-check .src-name { font-weight: 800; color: inherit; word-break: break-word; }
+.src-check .src-head small { display: block; color: var(--muted); font-size: 13px; }
+.src-check .src-sum { margin: 0 0 8px; line-height: 1.4; }
+.src-claims { list-style: none; padding: 0; margin: 10px 0 0; display: grid; gap: 8px; }
+.src-claims li { background: var(--panel2); border-radius: 10px; padding: 8px 10px; line-height: 1.35; }
+.src-claims .verdict { font-size: 11px; padding: 2px 7px; margin: 0 6px 4px 0; }
+.src-claims .src-why { display: block; color: var(--muted); font-size: 14px; margin-top: 3px; }
+.src-inline { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 14px; }
 .adm-logs { display: grid; gap: 8px; }
 .adm-log { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
 .adm-log-head { display: flex; align-items: center; gap: 8px; width: 100%; background: none; border: 0; padding: 0; color: var(--text); cursor: pointer; text-align: left; flex-wrap: wrap; }

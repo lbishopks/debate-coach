@@ -25,6 +25,27 @@ const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 type Obj = Record<string, unknown>;
 const obj = (v: unknown): Obj => (v && typeof v === "object" ? (v as Obj) : {});
 
+/** The extra fields of a link/file check (📎), kept so History shows the same card. */
+function cleanSrc(v: unknown, u: unknown) {
+  if (!v || typeof v !== "object") return {};
+  const s = obj(v);
+  const src = {
+    name: clip(s.name, 200),
+    kind: s.kind === "file" ? ("file" as const) : ("link" as const),
+    reliability: clip(s.reliability, 30),
+    bias: clip(s.bias, 200),
+    summary: clip(s.summary, 1000),
+    claims: arr(s.claims).slice(0, 4).map((x) => {
+      const c = obj(x);
+      return { text: clip(c.text, 500), verdict: clip(c.verdict, 30), why: clip(c.why, 600) };
+    }),
+    comeback: clip(s.comeback, 1000),
+    partial: s.partial === true || undefined,
+  };
+  const url = /^https?:\/\//.test(String(u)) ? clip(u, 500) : undefined;
+  return { src, url };
+}
+
 /** Checks and trims a session sent by the browser. Returns null if it isn't usable. */
 export function cleanDebate(raw: unknown): Debate | null {
   const r = obj(raw);
@@ -67,6 +88,7 @@ export function cleanDebate(raw: unknown): Debate | null {
           const s = obj(y);
           return { title: clip(s.title, 200), url: /^https?:\/\//.test(String(s.url)) ? clip(s.url, 500) : "" };
         }),
+        ...cleanSrc(f.src, f.url),
       };
     }),
     prep: clip(r.prep, 20000) || undefined,

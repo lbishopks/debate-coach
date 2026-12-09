@@ -13,7 +13,10 @@ export function stripe(): Stripe {
   return client;
 }
 
-const custKey = (uid: string) => `stripe:customer:${uid}`;
+// Live-mode customers are kept apart from sandbox (test) ones, so switching Stripe to live mode
+// never reuses a test customer that live Stripe doesn't know.
+const liveMode = () => (process.env.STRIPE_SECRET_KEY ?? "").startsWith("sk_live_") || (process.env.STRIPE_SECRET_KEY ?? "").startsWith("rk_live_");
+const custKey = (uid: string) => (liveMode() ? `stripe:customer:live:${uid}` : `stripe:customer:${uid}`);
 const planKey = (uid: string) => `plan:${uid}`;
 const PLAN_CACHE_SEC = 60 * 60;
 
@@ -37,8 +40,11 @@ export async function getPlan(uid: string, fresh = false): Promise<PlanId> {
   if (!billingReady()) return "free";
   const r = redis();
   if (!fresh) {
+    // Live-mode answers are stored as "live:mid", so a plan bought in test mode never counts in live mode.
     const cached = await r.get<string>(planKey(uid));
-    if (cached && cached in PLANS) return cached as PlanId;
+    const tag = liveMode() ? "live:" : "";
+    const id = cached?.startsWith(tag) ? cached.slice(tag.length) : null;
+    if (id && id in PLANS) return id as PlanId;
   }
   let plan: PlanId = "free";
   let endsAt: number | null = null;
@@ -58,7 +64,7 @@ export async function getPlan(uid: string, fresh = false): Promise<PlanId> {
       }
     }
   }
-  await r.set(planKey(uid), plan, { ex: PLAN_CACHE_SEC });
+  await r.set(planKey(uid), `${liveMode() ? "live:" : ""}${plan}`, { ex: PLAN_CACHE_SEC });
   if (endsAt) await r.set(`plan:ends:${uid}`, endsAt, { ex: PLAN_CACHE_SEC * 2 });
   else await r.del(`plan:ends:${uid}`);
   return plan;
