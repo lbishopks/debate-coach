@@ -188,7 +188,7 @@ export default function Home() {
   const [batches, setBatches] = useState<Batch[]>([]);
   const claimsRef = useRef<string[]>([]); // the opponent's claims so far this debate (for the contradiction catcher)
   // Opponent playbook: their usual arguments with ready answers, loaded once per topic (shared cache).
-  const [playbook, setPlaybook] = useState<{ key: string; items: PlayItem[] } | null>(null);
+  const [playbook, setPlaybook] = useState<{ key: string; items: PlayItem[]; failed?: boolean } | null>(null);
   const playCacheRef = useRef(new Map<string, PlayItem[]>());
   const [liveBusy, setLiveBusy] = useState(false);
   const [liveErr, setLiveErr] = useState("");
@@ -1231,12 +1231,14 @@ export default function Home() {
           playCacheRef.current.set(key, r.items);
           setPlaybook({ key, items: r.items });
         })
-        .catch(() => {}); // optional: the rest of the screen works without it
+        .catch(() => setPlaybook({ key, items: [], failed: true })); // optional: the rest of the screen works without it
     }, 800);
     return () => clearTimeout(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [screen, topic, side, me?.limits.live]);
   const playbookNow = playbook && playbook.key === `${norm(topic)}|${norm(side)}` ? playbook.items : [];
+  // Still waiting for their likely points (false once loaded, empty or failed).
+  const playbookPending = Boolean(me && me.limits.live > 0 && topic.trim()) && playbook?.key !== `${norm(topic)}|${norm(side)}`;
   // Instant answer: if the opponent's last ~20 seconds match a playbook argument, show its answer right away.
   const ready = (() => {
     if (!playbookNow.length) return null;
@@ -2341,8 +2343,11 @@ export default function Home() {
           <div>
             <p className="tf-q">What did they just say? <span>Tap it.</span></p>
             {tip("grid", <>👆 These are points they&apos;ll probably make. When they say one, tap it. Something else? Type it in the box below{supported ? <>, or hold 🎙 while they talk</> : null}.</>)}
-            {playbookNow.length === 0 && me && me.limits.live > 0 && topic.trim() && (
+            {playbookPending && (
               <p className="thinking tf-loading"><span className="dot live" /> Guessing what they&apos;ll argue…</p>
+            )}
+            {!playbookPending && playbookNow.length === 0 && topic.trim() && me && me.limits.live > 0 && (
+              <p className="hint tf-loading">Couldn&apos;t guess their points for this topic. Type what they said in the box below.</p>
             )}
             {playbookNow.length === 0 && !topic.trim() && (
               <p className="hint tf-loading">Tap the topic at the top to set what you&apos;re debating. Their likely points show up here.</p>
@@ -2355,7 +2360,7 @@ export default function Home() {
                     <button className="tf-del" onClick={() => forgetArg(it)} aria-label="Remove">×</button>
                   </div>
                 ))}
-                {me && me.limits.live > 0 && topic.trim() && [0, 1, 2, 3].map((i) => <div key={i} className="tf-arg skeleton" />)}
+                {playbookPending && [0, 1, 2, 3].map((i) => <div key={i} className="tf-arg skeleton" />)}
                 {addBox}
               </div>
             ) : (
