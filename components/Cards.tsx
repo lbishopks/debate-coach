@@ -98,6 +98,7 @@ export function SourceResult({ src, url, sources }: { src: SourceCheck; url?: st
       </div>
       <div className={`verdict ${relClass(src.reliability)}`}>{src.reliability === "UNKNOWN" ? "RELIABILITY UNKNOWN" : `${src.reliability} RELIABILITY`}</div>
       {src.summary && <p className="src-sum">{src.summary}</p>}
+      {src.partial && <p className="hint src-sum">⚠ This file was very long, so only the first part (about 25,000 words) was checked.</p>}
       {src.comeback && <CopyCard text={src.comeback} small best fb="fact" label="Say this" />}
       {src.claims.length > 0 && (
         <ul className="src-claims">

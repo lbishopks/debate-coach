@@ -13,4 +13,6 @@ export type SourceCheck = {
   summary: string;
   claims: SourceClaim[];
   comeback: string;
+  /** The file was too long, so only its start was checked. */
+  partial?: boolean;
 };

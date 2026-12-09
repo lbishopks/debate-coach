@@ -920,7 +920,7 @@ export default function Home() {
         url: data.url,
       };
       if (askedIn) ownerRef.current.set(f, askedIn);
-      else saveSingle("fact", f.claim, { facts: [{ t: Date.now(), claim: f.claim, verdict: f.verdict, key: f.key, why: f.why, sources: f.sources }] });
+      else saveSingle("fact", f.claim, { facts: [{ t: Date.now(), claim: f.claim, verdict: f.verdict, key: f.key, why: f.why, sources: f.sources, src: f.src, url: f.url }] });
       setFact(f);
     } catch (e) {
       setFactErr((e as Error).message);
@@ -1416,7 +1416,7 @@ export default function Home() {
     const d = debateRef.current;
     if (!d || !fact || loggedRef.current.has(fact) || ownerRef.current.get(fact) !== d.id) return;
     loggedRef.current.add(fact);
-    d.facts.push({ t: Date.now(), claim: fact.claim || claim, verdict: fact.verdict, key: fact.key, date: fact.date, why: fact.why, sources: fact.sources });
+    d.facts.push({ t: Date.now(), claim: fact.claim || claim, verdict: fact.verdict, key: fact.key, date: fact.date, why: fact.why, sources: fact.sources, src: fact.src, url: fact.url });
     saveHistory();
   }, [fact, screen, claim, saveHistory]);
 

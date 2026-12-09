@@ -1,6 +1,8 @@
 // Saved sessions ("history"): live debates with their full transcript, plus fact checks and prep
 // sheets. Stored in the signed-in user's account (see lib/debates.ts and /api/history).
 
+import type { SourceCheck } from "@/lib/sourcecheck";
+
 export type HistLine = { t: number; text: string; speaker?: number };
 export type HistComeback = { kind: string; text: string };
 export type HistBatch = { t: number; items: HistComeback[]; claim?: string };
@@ -12,6 +14,9 @@ export type HistFact = {
   date?: string;
   why: string;
   sources: { title: string; url: string }[];
+  /** Set when this was a check of a link or file (📎), not a single claim. */
+  src?: SourceCheck;
+  url?: string;
 };
 
 /** A question the user asked (or an argument they had strengthened) during the debate. */

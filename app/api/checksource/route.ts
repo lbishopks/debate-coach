@@ -77,6 +77,7 @@ export async function POST(req: Request) {
   let name: string;
   let source: Anthropic.Beta.Messages.BetaContentBlockParam[];
   let url = "";
+  let partial = false;
   if (file instanceof File && file.size > 0) {
     kind = "file";
     name = file.name.slice(0, 120) || "Document";
@@ -95,10 +96,12 @@ export async function POST(req: Request) {
       }
       if (!text.trim()) return bad("That Word file has no text in it.");
       source = [{ type: "document", source: { type: "text", media_type: "text/plain", data: text.slice(0, MAX_DOC_CHARS) }, title: name }];
+      partial = text.length > MAX_DOC_CHARS;
     } else if (ext === "txt" || ext === "md" || file.type.startsWith("text/")) {
       const text = buf.toString("utf8");
       if (!text.trim()) return bad("That file is empty.");
       source = [{ type: "document", source: { type: "text", media_type: "text/plain", data: text.slice(0, MAX_DOC_CHARS) }, title: name }];
+      partial = text.length > MAX_DOC_CHARS;
     } else if (ext === "doc") {
       return bad("Old .doc Word files can't be read. Open it and save as .docx or PDF.");
     } else {
@@ -145,6 +148,7 @@ export async function POST(req: Request) {
       topic && `Debate topic: ${topic}`,
       side && `The debater's side: ${side}`,
       kind === "link" ? `Check this web page (fetch it first): ${url}` : `Check the attached document "${name}".`,
+      partial && "The document was too long, so you only have its first part. Judge only what you have.",
     ]
       .filter(Boolean)
       .join("\n");
@@ -179,7 +183,7 @@ export async function POST(req: Request) {
     if (spent > BIG_CHECK_COST && (await consume(who.uid, "fact", who.plan.limits.fact).catch(() => null)) !== null) used = 2;
 
     const { text, sources } = textAndSources(res.content);
-    const src = parse(text, name, kind);
+    const src = { ...parse(text, name, kind), ...(partial ? { partial: true } : {}) };
     // The page itself isn't a "source" for its own check.
     return NextResponse.json({ src, used, url: url || undefined, sources: sources.filter((s) => s.url !== url) });
   } catch (err) {
