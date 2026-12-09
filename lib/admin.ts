@@ -1,0 +1,269 @@
+// Owner-only control panel: users, plans, usage, costs and app-wide switches.
+// Everything here is behind ADMIN_PASSWORD (set in Vercel). Nothing here is shown to normal users.
+import { timingSafeEqual } from "node:crypto";
+import { clerkClient } from "@clerk/nextjs/server";
+import { NextResponse } from "next/server";
+import type Stripe from "stripe";
+import { billingReady, stripe } from "@/lib/billing";
+import { PAID, PLANS, lookupKey, type PlanId } from "@/lib/plans";
+import { DEFAULT_DAILY_LIMIT, SWITCH_KEYS, disabledKey, isDisabled, overrideKey, planOverride, switches } from "@/lib/flags";
+import { getUsage, month, redis, spentToday } from "@/lib/store";
+
+// ---------- who may open the control panel ----------
+
+const failKey = (ip: string) => `adminfail:${ip}:${Math.floor(Date.now() / 900_000)}`;
+
+/** Null when the request has the right admin password, otherwise the error to send back. */
+export async function requireAdmin(req: Request): Promise<NextResponse | null> {
+  const pw = process.env.ADMIN_PASSWORD;
+  if (!pw) return NextResponse.json({ error: "Set ADMIN_PASSWORD in Vercel first." }, { status: 503 });
+  const ip = req.headers.get("x-forwarded-for")?.split(",")[0].trim() || "unknown";
+  let fails = 0;
+  try {
+    fails = Number((await redis().get<number>(failKey(ip))) ?? 0);
+  } catch {
+    /* store not set up: still check the password */
+  }
+  if (fails >= 10) return NextResponse.json({ error: "Too many wrong tries. Wait 15 minutes." }, { status: 429 });
+  const given = Buffer.from(req.headers.get("x-admin-password") ?? "");
+  const want = Buffer.from(pw);
+  if (given.length !== want.length || !timingSafeEqual(given, want)) {
+    try {
+      const r = redis();
+      await r.incr(failKey(ip));
+      await r.expire(failKey(ip), 960);
+    } catch {
+      /* ignore */
+    }
+    return NextResponse.json({ error: "Wrong password." }, { status: 401 });
+  }
+  return null;
+}
+
+// ---------- app-wide switches ----------
+
+const { PAUSE_KEY, LIMIT_KEY } = SWITCH_KEYS;
+
+export async function setSwitches(s: { paused?: boolean; dailyLimit?: number | null }) {
+  const r = redis();
+  if (s.paused !== undefined) {
+    if (s.paused) await r.set(PAUSE_KEY, 1);
+    else await r.del(PAUSE_KEY);
+    await logAction(s.paused ? "Paused all AI features" : "Turned AI features back on");
+  }
+  if (s.dailyLimit !== undefined) {
+    if (s.dailyLimit && s.dailyLimit > 0) await r.set(LIMIT_KEY, s.dailyLimit);
+    else await r.del(LIMIT_KEY);
+    await logAction(s.dailyLimit ? `Set daily spending limit to $${s.dailyLimit}` : `Daily spending limit back to default ($${DEFAULT_DAILY_LIMIT})`);
+  }
+}
+
+// ---------- action log ----------
+
+const LOG = "admin:log";
+export async function logAction(text: string) {
+  const r = redis();
+  await r.lpush(LOG, JSON.stringify({ t: Date.now(), text }));
+  await r.ltrim(LOG, 0, 199);
+}
+export async function recentActions(): Promise<{ t: number; text: string }[]> {
+  const rows = await redis().lrange<unknown>(LOG, 0, 49);
+  return rows.flatMap((x) => {
+    try {
+      return [typeof x === "string" ? JSON.parse(x) : (x as { t: number; text: string })];
+    } catch {
+      return [];
+    }
+  });
+}
+
+// ---------- Stripe: who is paying ----------
+
+type PaidInfo = { plan: PlanId; cents: number; cancelling: boolean; customer: string; status: string };
+
+/** Every paying subscription, keyed by user id. */
+async function payingUsers(): Promise<Map<string, PaidInfo>> {
+  const out = new Map<string, PaidInfo>();
+  if (!billingReady()) return out;
+  let n = 0;
+  for await (const s of stripe().subscriptions.list({ status: "all", limit: 100, expand: ["data.customer"] })) {
+    if (++n > 2000) break;
+    if (!["active", "trialing", "past_due"].includes(s.status)) continue;
+    const cust = s.customer as Stripe.Customer | Stripe.DeletedCustomer;
+    const uid = "metadata" in cust ? cust.metadata?.userId : undefined;
+    if (!uid) continue;
+    for (const item of s.items.data) {
+      const plan = PAID.find((p) => item.price.lookup_key === lookupKey(p));
+      if (!plan) continue;
+      const prev = out.get(uid);
+      if (prev && prev.plan === "premium") continue;
+      out.set(uid, {
+        plan,
+        cents: (item.price.unit_amount ?? 0) * (item.quantity ?? 1),
+        cancelling: Boolean(s.cancel_at_period_end || s.cancel_at),
+        customer: cust.id,
+        status: s.status,
+      });
+    }
+  }
+  return out;
+}
+
+const stripeUrl = (customer: string) =>
+  `https://dashboard.stripe.com/${process.env.STRIPE_SECRET_KEY?.startsWith("sk_test") ? "test/" : ""}customers/${customer}`;
+
+// ---------- overview ----------
+
+const DAY = 86_400_000;
+const STRIPE_PCT = 0.036; // card fee + Stripe Billing, roughly
+const STRIPE_FIXED = 30; // cents per payment
+
+export async function overview() {
+  const clerk = await clerkClient();
+  const now = Date.now();
+  const count = async (after?: number) =>
+    (await clerk.users.getUserList({ limit: 1, ...(after ? { createdAtAfter: after } : {}) })).totalCount;
+  const startOfToday = new Date(new Date().toISOString().slice(0, 10)).getTime();
+  const [total, today, week, month30, activeWeek, paying, sw, aiToday, aiMonthMicros, overrides] = await Promise.all([
+    count(),
+    count(startOfToday),
+    count(now - 7 * DAY),
+    count(now - 30 * DAY),
+    clerk.users.getUserList({ limit: 1, lastActiveAtAfter: now - 7 * DAY }).then((r) => r.totalCount),
+    payingUsers(),
+    switches(),
+    spentToday(),
+    redis().get<number>(`cost:all:${month()}`),
+    redis().keys("plan:override:*"),
+  ]);
+  const byPlan: Record<PlanId, number> = { free: 0, mid: 0, premium: 0 };
+  let incomeCents = 0;
+  let cancelling = 0;
+  for (const p of paying.values()) {
+    byPlan[p.plan]++;
+    incomeCents += p.cents;
+    if (p.cancelling) cancelling++;
+  }
+  byPlan.free = Math.max(0, total - paying.size);
+  const feesCents = [...paying.values()].reduce((a, p) => a + p.cents * STRIPE_PCT + STRIPE_FIXED, 0);
+  const aiMonth = Number(aiMonthMicros ?? 0) / 1e6;
+  return {
+    users: { total, today, week, month: month30, activeWeek },
+    byPlan,
+    paying: paying.size,
+    cancelling,
+    giftedPlans: overrides.length,
+    income: incomeCents / 100,
+    fees: Math.round(feesCents) / 100,
+    aiMonth,
+    aiToday,
+    profit: (incomeCents - feesCents) / 100 - aiMonth,
+    switches: sw,
+    billing: billingReady(),
+    testMode: Boolean(process.env.STRIPE_SECRET_KEY?.startsWith("sk_test")),
+    month: month(),
+  };
+}
+
+// ---------- users ----------
+
+export type AdminUser = {
+  id: string;
+  email: string;
+  name: string;
+  createdAt: number;
+  lastActiveAt: number | null;
+  plan: PlanId;
+  paidPlan: PlanId | null;
+  gifted: PlanId | null;
+  cancelling: boolean;
+  paymentProblem: boolean;
+  disabled: boolean;
+  usage: { live: number; fact: number; prep: number; cost: number };
+  limits: { live: number; fact: number; prep: number };
+  costCeiling: number;
+  stripeUrl: string | null;
+};
+
+export async function listUsers(opts: { q?: string; page?: number; perPage?: number }) {
+  const perPage = Math.min(100, opts.perPage ?? 50);
+  const page = Math.max(0, opts.page ?? 0);
+  const clerk = await clerkClient();
+  const [res, paying] = await Promise.all([
+    clerk.users.getUserList({ limit: perPage, offset: page * perPage, query: opts.q || undefined, orderBy: "-created_at" }),
+    payingUsers(),
+  ]);
+  const users: AdminUser[] = await Promise.all(
+    res.data.map(async (u) => {
+      const [usage, gifted, disabled] = await Promise.all([getUsage(u.id), planOverride(u.id), isDisabled(u.id)]);
+      const paid = paying.get(u.id) ?? null;
+      const plan = gifted ?? paid?.plan ?? "free";
+      const p = PLANS[plan];
+      return {
+        id: u.id,
+        email: u.primaryEmailAddress?.emailAddress ?? u.emailAddresses[0]?.emailAddress ?? "(no email)",
+        name: [u.firstName, u.lastName].filter(Boolean).join(" "),
+        createdAt: u.createdAt,
+        lastActiveAt: u.lastActiveAt,
+        plan,
+        paidPlan: paid?.plan ?? null,
+        gifted,
+        cancelling: paid?.cancelling ?? false,
+        paymentProblem: paid?.status === "past_due",
+        disabled: disabled || u.banned,
+        usage,
+        limits: p.limits,
+        costCeiling: p.costCeiling,
+        stripeUrl: paid ? stripeUrl(paid.customer) : null,
+      };
+    })
+  );
+  return { users, total: res.totalCount, page, perPage };
+}
+
+// ---------- per-user controls ----------
+
+export type UserAction =
+  | { action: "gift"; plan: PlanId | null }
+  | { action: "resetUsage" }
+  | { action: "disable" }
+  | { action: "enable" };
+
+export async function userAction(uid: string, a: UserAction) {
+  const r = redis();
+  const clerk = await clerkClient();
+  const u = await clerk.users.getUser(uid); // throws if the user doesn't exist
+  const who = u.primaryEmailAddress?.emailAddress ?? uid;
+  switch (a.action) {
+    case "gift":
+      if (a.plan && a.plan !== "free") await r.set(overrideKey(uid), a.plan);
+      else await r.del(overrideKey(uid));
+      await r.del(`plan:${uid}`); // drop the cached plan so the change shows right away
+      await logAction(a.plan && a.plan !== "free" ? `Gave ${who} the ${PLANS[a.plan].name} plan free` : `Removed the free plan gift from ${who}`);
+      break;
+    case "resetUsage": {
+      const m = month();
+      await r.del(`use:${uid}:${m}:live`, `use:${uid}:${m}:fact`, `use:${uid}:${m}:prep`, `cost:${uid}:${m}`);
+      await logAction(`Reset this month's usage for ${who}`);
+      break;
+    }
+    case "disable":
+      await r.set(disabledKey(uid), 1);
+      try {
+        await clerk.users.banUser(uid); // also signs them out everywhere
+      } catch (err) {
+        console.error("Clerk ban failed; the app still blocks them", err);
+      }
+      await logAction(`Turned off the account of ${who}`);
+      break;
+    case "enable":
+      await r.del(disabledKey(uid));
+      try {
+        await clerk.users.unbanUser(uid);
+      } catch (err) {
+        console.error("Clerk unban failed", err);
+      }
+      await logAction(`Turned the account of ${who} back on`);
+      break;
+  }
+}

@@ -2,15 +2,13 @@
 import { auth } from "@clerk/nextjs/server";
 import { NextResponse } from "next/server";
 import { getPlan } from "@/lib/billing";
+import { isDisabled, switches } from "@/lib/flags";
 import { COMEBACKS_PER_MINUTE, PLANS, type Meter, type Plan } from "@/lib/plans";
 import { headers } from "next/headers";
 import { addCost, chargeLive, consume, freeUseByIp, getUsage, rateLimit, spentToday } from "@/lib/store";
 
-/**
- * App-wide safety net: once all users together cost this much in a day (UTC), paid AI features
- * pause until midnight UTC. Set DAILY_SPEND_LIMIT in Vercel (dollars) to change it; default $25.
- */
-const DAILY_LIMIT = Number(process.env.DAILY_SPEND_LIMIT) || 25;
+// App-wide safety net: once all users together cost the daily limit (UTC), paid AI features
+// pause until midnight UTC. Default from DAILY_SPEND_LIMIT in Vercel ($25); the control panel can change it.
 /** Free-plan uses allowed per network address per month, across all accounts. */
 const FREE_PER_IP = 2;
 
@@ -26,6 +24,7 @@ export async function whoIs(): Promise<Who | NextResponse> {
   const { userId } = await auth();
   if (!userId) return deny("Please log in first.", 401, { needLogin: true });
   try {
+    if (await isDisabled(userId)) return deny("This account has been turned off. Contact support if you think this is a mistake.", 403);
     return { uid: userId, plan: PLANS[await getPlan(userId)] };
   } catch (err) {
     return setupError(err);
@@ -55,8 +54,10 @@ export async function allow(m: Meter): Promise<Who | NextResponse> {
     if (limit <= 0) {
       return deny(`${WHAT[m][0].toUpperCase() + WHAT[m].slice(1)} is on the paid plans. Upgrade to use it.`, 402, { upgrade: true });
     }
-    if ((await spentToday()) >= DAILY_LIMIT) {
-      console.error(`Daily spend limit of $${DAILY_LIMIT} reached; AI features paused.`);
+    const sw = await switches();
+    if (sw.paused) return deny("Debate Coach is paused for a few minutes. Please try again soon.", 503);
+    if ((await spentToday()) >= sw.dailyLimit) {
+      console.error(`Daily spend limit of $${sw.dailyLimit} reached; AI features paused.`);
       return deny("Debate Coach is very busy right now. Please try again later.", 503);
     }
     const usage = await getUsage(uid);
