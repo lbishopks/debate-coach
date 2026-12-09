@@ -6,7 +6,7 @@ import { allow } from "@/lib/guard";
 import { addCost, consume, refund } from "@/lib/store";
 import { logAi } from "@/lib/audit";
 import { textAndSources } from "@/lib/sources";
-import { MAX_FILE_MB, type SourceCheck, type SourceClaim } from "@/lib/sourcecheck";
+import { IMAGE_TYPES, MAX_FILE_MB, type SourceCheck, type SourceClaim } from "@/lib/sourcecheck";
 
 export const maxDuration = 90;
 
@@ -15,8 +15,8 @@ const BIG_CHECK_COST = 0.25;
 /** Most text we send from a Word or text file (about 25k words). */
 const MAX_DOC_CHARS = 150_000;
 
-const SYSTEM = `You help a debater during a LIVE debate. Their opponent (or the debater) shared a source: a web page or a document.
-Read it, find its main factual claims, check the most important ones with web search, and judge how reliable the source is.
+const SYSTEM = `You help a debater during a LIVE debate. Their opponent (or the debater) shared a source: a web page, a document, or an image (a screenshot of a post or article, a meme, a chart, a photo).
+Read it (for an image, read all the text in it and what any chart shows), find its main factual claims, check the most important ones with web search, and judge how reliable the source is.
 Reply in EXACTLY this format, nothing else:
 SOURCE: <what it is, under 12 words, e.g. "Heritage Foundation report, 2024" or "Reddit post by anonymous user">
 RELIABILITY: <one of: HIGH, MIXED, LOW, UNKNOWN>
@@ -85,7 +85,13 @@ export async function POST(req: Request) {
     if (file.size > MAX_FILE_MB * 1024 * 1024) return bad(`That file is too big. The limit is ${MAX_FILE_MB} MB.`, 413);
     const ext = name.toLowerCase().split(".").pop() || "";
     const buf = Buffer.from(await file.arrayBuffer());
-    if (ext === "pdf" || file.type === "application/pdf") {
+    const imgType = IMAGE_TYPES.find((t) => t === file.type || t === `image/${ext === "jpg" ? "jpeg" : ext}`);
+    if (imgType) {
+      kind = "image";
+      source = [{ type: "image", source: { type: "base64", media_type: imgType, data: buf.toString("base64") } }];
+    } else if (file.type.startsWith("image/") || ext === "heic" || ext === "heif") {
+      return bad("That picture type can't be read. Take a screenshot of it, or save it as JPG or PNG.");
+    } else if (ext === "pdf" || file.type === "application/pdf") {
       if (buf.subarray(0, 5).toString() !== "%PDF-") return bad("That doesn't look like a PDF file.");
       source = [{ type: "document", source: { type: "base64", media_type: "application/pdf", data: buf.toString("base64") }, title: name }];
     } else if (ext === "docx") {
@@ -106,7 +112,7 @@ export async function POST(req: Request) {
     } else if (ext === "doc") {
       return bad("Old .doc Word files can't be read. Open it and save as .docx or PDF.");
     } else {
-      return bad("Use a PDF, Word (.docx) or text file.");
+      return bad("Use a photo or screenshot, a PDF, a Word (.docx) file or a text file.");
     }
   } else if (rawUrl) {
     kind = "link";
@@ -148,7 +154,7 @@ export async function POST(req: Request) {
     const ask = [
       topic && `Debate topic: ${topic}`,
       side && `The debater's side: ${side}`,
-      kind === "link" ? `Check this web page (fetch it first): ${url}` : `Check the attached document "${name}".`,
+      kind === "link" ? `Check this web page (fetch it first): ${url}` : kind === "image" ? `Check the attached image "${name}".` : `Check the attached document "${name}".`,
       partial && "The document was too long, so you only have its first part. Judge only what you have.",
     ]
       .filter(Boolean)

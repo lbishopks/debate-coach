@@ -654,3 +654,5 @@ textarea.beliefs { min-height: 70px; }
 .legal-links { text-align: center; margin-top: 18px; }
 .adm .tabs { overflow-x: auto; }
 .adm .tabs button { flex: 1 0 auto; white-space: nowrap; padding-left: 10px; padding-right: 10px; }
+.src-big { display: flex; flex-direction: column; align-items: center; gap: 2px; border-style: dashed; }
+.src-big small { font-size: 12px; font-weight: 600; color: var(--muted); }

@@ -31,7 +31,7 @@ function cleanSrc(v: unknown, u: unknown) {
   const s = obj(v);
   const src = {
     name: clip(s.name, 200),
-    kind: s.kind === "file" ? ("file" as const) : ("link" as const),
+    kind: s.kind === "file" ? ("file" as const) : s.kind === "image" ? ("image" as const) : ("link" as const),
     reliability: clip(s.reliability, 30),
     bias: clip(s.bias, 200),
     summary: clip(s.summary, 1000),

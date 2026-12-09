@@ -90,7 +90,7 @@ export function SourceResult({ src, url, sources }: { src: SourceCheck; url?: st
   return (
     <div className="src-check">
       <div className="src-head">
-        <span className="src-icon">{src.kind === "link" ? "🔗" : "📄"}</span>
+        <span className="src-icon">{src.kind === "link" ? "🔗" : src.kind === "image" ? "🖼" : "📄"}</span>
         <div>
           {url ? <a href={url} target="_blank" rel="noreferrer" className="src-name">{src.name}</a> : <b className="src-name">{src.name}</b>}
           {src.bias && <small>{src.bias}</small>}
