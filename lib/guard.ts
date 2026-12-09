@@ -1,5 +1,6 @@
 // Checks who is calling and whether their plan allows it, before any paid AI work runs.
 import { auth } from "@clerk/nextjs/server";
+import * as Sentry from "@sentry/nextjs";
 import { NextResponse } from "next/server";
 import { getPlan } from "@/lib/billing";
 import { COMEBACKS_PER_MINUTE, PLANS, type Meter, type Plan } from "@/lib/plans";
@@ -37,6 +38,7 @@ export function setupError(err: unknown) {
   if (msg === "STORE_NOT_SET_UP") return deny("Usage tracking isn't set up yet (Upstash Redis).", 503);
   if (msg === "BILLING_NOT_SET_UP") return deny("Payments aren't set up yet (Stripe).", 503);
   console.error(err);
+  Sentry.captureException(err); // emails the owner (see instrumentation.ts)
   return deny("Something went wrong checking your plan.", 500);
 }
 

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { onSettingSynced, settingChanged } from "@/lib/syncClient";
 import { SignInButton, SignUpButton, UserButton, useAuth, useClerk } from "@clerk/nextjs";
 import Link from "next/link";
 import { CopyCard, FactResult, Rich, ScorecardView, type ScorecardData, Sheet, SheetExport, copyText, plain, type Fact } from "@/components/Cards";
@@ -50,10 +51,12 @@ function useSaved(key: string, initial: string) {
   useEffect(() => {
     const s = localStorage.getItem(key);
     if (s !== null) setV(s);
+    return onSettingSynced(key, setV); // newer value from the user's account
   }, [key]);
   const set = (x: string) => {
     setV(x);
     localStorage.setItem(key, x);
+    settingChanged();
   };
   return [v, set] as const;
 }

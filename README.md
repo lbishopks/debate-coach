@@ -16,6 +16,8 @@ AI help for live debaters: TikTok, YouTube, Twitch, X Spaces, Discord, podcasts 
 - `ANTHROPIC_API_KEY`: your key from console.anthropic.com. Without it the app runs in **demo mode** with sample answers.
 - `DEEPGRAM_API_KEY` (optional): from console.deepgram.com. Turns on speaker-aware listening. It stays on the server; the browser only gets a 60-second token.
 - Accounts, usage limits and payments: added from the Vercel Marketplace (Clerk, Upstash Redis, Stripe). They fill in their own settings.
+- Error alerts (optional): add Sentry from the Vercel Marketplace. It sets `NEXT_PUBLIC_SENTRY_DSN`; crashes on the server or in the browser are then emailed to the Sentry account owner. Without it, nothing is sent.
+- Each signed-in user's settings (debate style, beliefs, Ask/Auto mode, pins, typed arguments, recent topics) are saved to their account in Redis (`prefs:{userId}`, list of keys in `lib/settings.ts`), so they follow the user to a new device. Debate history is already per account (`lib/debates.ts`).
 
 ## Accounts, plans and limits
 - People sign up with Clerk. Everything that costs money needs an account.
