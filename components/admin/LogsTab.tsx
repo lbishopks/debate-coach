@@ -10,6 +10,7 @@ const KIND: Record<string, string> = {
   comebacks: "Live comebacks",
   ask: "Ask / typed",
   factcheck: "Fact check",
+  checksource: "Link/file check",
   prep: "Prep sheet",
   playbook: "Playbook",
   scorecard: "Scorecard",

@@ -3,8 +3,9 @@
 import { useState, type ReactNode } from "react";
 import { type FbKind, Vote, useFeedbackOn, useSendFeedback } from "@/components/Feedback";
 import { PinButton, usePin } from "@/components/Pins";
+import type { SourceCheck } from "@/lib/sourcecheck";
 
-export type Fact = { claim: string; verdict: string; key?: string; date?: string; why: string; sources: { title: string; url: string; age?: string }[] };
+export type Fact = { claim: string; verdict: string; key?: string; date?: string; why: string; sources: { title: string; url: string; age?: string }[]; src?: SourceCheck; url?: string };
 
 /** Renders **bold** key words. */
 export function Rich({ text }: { text: string }) {
@@ -82,7 +83,47 @@ export function verdictClass(v: string) {
   return "v-none";
 }
 
+const relClass = (r: string) => (r.startsWith("HIGH") ? "v-good" : r.startsWith("LOW") ? "v-bad" : r.startsWith("MIXED") ? "v-warn" : "v-none");
+
+/** The result of checking a link or file: how trustworthy it is, its key claims checked, and a line to say. */
+export function SourceResult({ src, url, sources }: { src: SourceCheck; url?: string; sources: Fact["sources"] }) {
+  return (
+    <div className="src-check">
+      <div className="src-head">
+        <span className="src-icon">{src.kind === "link" ? "🔗" : "📄"}</span>
+        <div>
+          {url ? <a href={url} target="_blank" rel="noreferrer" className="src-name">{src.name}</a> : <b className="src-name">{src.name}</b>}
+          {src.bias && <small>{src.bias}</small>}
+        </div>
+      </div>
+      <div className={`verdict ${relClass(src.reliability)}`}>{src.reliability === "UNKNOWN" ? "RELIABILITY UNKNOWN" : `${src.reliability} RELIABILITY`}</div>
+      {src.summary && <p className="src-sum">{src.summary}</p>}
+      {src.partial && <p className="hint src-sum">⚠ This file was very long, so only the first part (about 25,000 words) was checked.</p>}
+      {src.comeback && <CopyCard text={src.comeback} small best fb="fact" label="Say this" />}
+      {src.claims.length > 0 && (
+        <ul className="src-claims">
+          {src.claims.map((c, i) => (
+            <li key={i}>
+              <span className={`verdict ${verdictClass(c.verdict)}`}>{c.verdict}</span>
+              <b>{c.text}</b>
+              {c.why && <span className="src-why">{c.why}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+      {sources.length > 0 && (
+        <div className="sources">
+          {sources.map((s) => (
+            <a key={s.url} href={s.url} target="_blank" rel="noreferrer">↗ {s.title}{s.age ? <span className="age"> · {ago(s.age)}</span> : null}</a>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function FactResult({ fact }: { fact: Fact }) {
+  if (fact.src) return <SourceResult src={fact.src} url={fact.url} sources={fact.sources} />;
   return (
     <>
       <div className={`verdict ${verdictClass(fact.verdict)}`}>{fact.verdict || "RESULT"}</div>
