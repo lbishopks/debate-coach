@@ -931,7 +931,7 @@ export default function Home() {
       setDemo(Boolean(data.demo));
       const src = data.src as NonNullable<Fact["src"]>;
       const f: Fact = {
-        claim: `${src.kind === "link" ? "🔗" : "📄"} ${src.name}${src.summary ? `: ${src.summary}` : ""}`,
+        claim: `${src.kind === "link" ? "🔗" : src.kind === "image" ? "🖼" : "📄"} ${src.name}${src.summary ? `: ${src.summary}` : ""}`,
         verdict: `${src.reliability} RELIABILITY`,
         key: src.bias || undefined,
         why: [src.comeback, ...src.claims.map((c) => `${c.verdict}: ${c.text}`)].filter(Boolean).join("\n"),
@@ -1868,9 +1868,9 @@ export default function Home() {
           {demoBadge}
         </header>
         <h1 className="screen-title">Fact check</h1>
-        <p className="sub">Say, paste or type a claim. You get a verdict, a line to say, and sources.</p>
+        <p className="sub">Type or say a claim, paste a website link, or upload a photo or file. You get a verdict, a line to say, and sources.</p>
         <div className="card stack">
-          <textarea placeholder="e.g. Most wars in history were caused by religion" value={claim} onChange={(e) => setClaim(e.target.value)} />
+          <textarea placeholder="e.g. Most wars in history were caused by religion, or paste a link" value={claim} onChange={(e) => setClaim(e.target.value)} />
           {dictating && <p className="hint" style={{ margin: 0 }}>🎙️ Listening… {dictInterim && <i>{dictInterim}</i>}</p>}
           {canDictate ? (
             <button className={`btn big ${dictating ? "primary" : ""}`} onClick={toggleDictation}>
@@ -1879,13 +1879,11 @@ export default function Home() {
           ) : (
             <p className="hint" style={{ margin: 0 }}>To speak the claim, use Chrome or Safari.</p>
           )}
-          <button className="btn teal big" disabled={factBusy || !claim.trim()} onClick={() => { stopDictation(); runFact(claim); }}>
-            {factBusy ? "Checking…" : "Check it"}
+          <button className="btn teal big" disabled={factBusy || !!srcBusy || !claim.trim()} onClick={() => { stopDictation(); if (looksLikeUrl(claim)) runSource({ url: claim.trim() }); else runFact(claim); }}>
+            {factBusy ? "Checking…" : looksLikeUrl(claim) ? "🔗 Check this website" : "Check it"}
           </button>
-          <div className="src-inline">
-            <SourceCheckButton busy={!!srcBusy} onCheck={runSource} />
-            <span>{srcBusy ? `Reading ${srcBusy.slice(0, 40)}…` : "Or check a website link, PDF or Word file"}</span>
-          </div>
+          <div className="src-or">or</div>
+          <SourceCheckButton big busy={!!srcBusy} onCheck={runSource} />
           {factErr && <div className="error">{factErr}</div>}
           {factUpgrade && upgradeBtn}
           {fact && <div style={{ marginTop: 6 }}><FactResult fact={fact} /></div>}
