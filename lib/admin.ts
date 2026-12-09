@@ -16,7 +16,7 @@ const failKey = (ip: string) => `adminfail:${ip}:${Math.floor(Date.now() / 900_0
 /** Null when the request has the right admin password, otherwise the error to send back. */
 export async function requireAdmin(req: Request): Promise<NextResponse | null> {
   const pw = process.env.ADMIN_PASSWORD;
-  if (!pw) return NextResponse.json({ error: "Set ADMIN_PASSWORD in Vercel first." }, { status: 503 });
+  if (!pw) return NextResponse.json({ error: "Set ADMIN_PASSWORD in Vercel first (tick Production and Preview), then redeploy." }, { status: 503 });
   const ip = req.headers.get("x-forwarded-for")?.split(",")[0].trim() || "unknown";
   let fails = 0;
   try {
