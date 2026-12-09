@@ -4,6 +4,7 @@ import { cleanPrefs, factStyleText } from "@/lib/prefs";
 import { SMART_MODEL, clip, costOf, errorResponse, getClient, isDemo } from "@/lib/server";
 import { allow } from "@/lib/guard";
 import { addCost, consume, refund } from "@/lib/store";
+import { logAi } from "@/lib/audit";
 import { textAndSources } from "@/lib/sources";
 import { MAX_FILE_MB, type SourceCheck, type SourceClaim } from "@/lib/sourcecheck";
 
@@ -174,7 +175,9 @@ export async function POST(req: Request) {
       messages.push({ role: "assistant", content: res.content });
     }
     await addCost(who.uid, spent).catch(console.error);
+    const logIn = { [kind]: kind === "link" ? url : name, topic, side, partial: partial || undefined };
     if (!res || res.stop_reason === "refusal") {
+      await logAi(who.uid, "checksource", logIn, `(no answer: ${res?.stop_reason})`);
       await refund(who.uid, "fact").catch(console.error);
       return bad("The AI couldn't check that one.", 422);
     }
@@ -184,6 +187,7 @@ export async function POST(req: Request) {
 
     const { text, sources } = textAndSources(res.content);
     const src = { ...parse(text, name, kind), ...(partial ? { partial: true } : {}) };
+    await logAi(who.uid, "checksource", logIn, { answer: text, sources });
     // The page itself isn't a "source" for its own check.
     return NextResponse.json({ src, used, url: url || undefined, sources: sources.filter((s) => s.url !== url) });
   } catch (err) {

@@ -6,7 +6,7 @@ import { rateLimit } from "@/lib/store";
 
 // Lets someone who already pays switch between Free, Mid and Premium without leaving the app.
 export async function POST(req: Request) {
-  const who = await whoIs();
+  const who = await whoIs({ terms: false });
   if (who instanceof NextResponse) return who;
   const body = await req.json().catch(() => ({}));
   const to = body.plan as PlanId;

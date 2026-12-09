@@ -24,6 +24,9 @@ export default function JoinPage() {
       {isLoaded && !isSignedIn && (
         <SignUp routing="hash" forceRedirectUrl={next} signInForceRedirectUrl={next} />
       )}
+      <p className="hint legal-links">
+        By creating an account you agree to our <a href="/terms">Terms of Service</a> and <a href="/privacy">Privacy Policy</a>.
+      </p>
     </div>
   );
 }

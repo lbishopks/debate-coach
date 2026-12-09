@@ -2,10 +2,12 @@
 // answer. Made once per topic and side, then shared by everyone from the cache, so it shows instantly.
 import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
+import { logAi } from "@/lib/audit";
 import { z } from "zod";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { LIVE_MODEL, clip, costOf, errorResponse, getClient, isDemo } from "@/lib/server";
 import { allow, whoIs } from "@/lib/guard";
+import { DEFAULT_PREFS, cleanPrefs, voiceKey, voiceText } from "@/lib/prefs";
 import { addCost, rateLimit, redis } from "@/lib/store";
 
 const KEEP_SECONDS = 60 * 60 * 24 * 14; // two weeks, then it's made again with newer facts
@@ -57,7 +59,10 @@ export async function POST(req: Request) {
     });
   }
 
-  const id = `${norm(topic)}|${norm(side)}${after ? `|${norm(after.they_say)}|${norm(after.answer)}` : ""}`;
+  // The debater's style and political position shape every answer. Default style keeps the shared cache.
+  const prefs = cleanPrefs(body.prefs);
+  const voice = voiceKey(prefs) === voiceKey(DEFAULT_PREFS) ? "" : `|v:${voiceKey(prefs)}`;
+  const id = `${norm(topic)}|${norm(side)}${after ? `|${norm(after.they_say)}|${norm(after.answer)}` : ""}${voice}`;
   const key = `${after ? "pbn" : "pb2"}:${createHash("sha256").update(id).digest("hex").slice(0, 32)}`;
   // Cached: no AI cost, so only check that the plan includes live help.
   const who = await whoIs();
@@ -77,7 +82,7 @@ export async function POST(req: Request) {
       model: LIVE_MODEL,
       max_tokens: 3000,
       output_config: { effort: "low", format: zodOutputFormat(Playbook) },
-      system: after ? NEXT : SYSTEM,
+      system: [after ? NEXT : SYSTEM, voice ? `\nThe debater's style and worldview:\n${voiceText(prefs)}` : ""].join(""),
       messages: [
         {
           role: "user",
@@ -89,6 +94,7 @@ export async function POST(req: Request) {
     });
     await addCost(who.uid, costOf(res.model, res.usage)).catch(console.error);
     if (res.stop_reason === "refusal" || !res.parsed_output) {
+      await logAi(who.uid, "playbook", { topic, side, after }, `(no answer: ${res.stop_reason})`);
       return NextResponse.json({ error: "Couldn't make a playbook for that topic." }, { status: 422 });
     }
     const items: PlaybookItem[] = res.parsed_output.items.slice(0, after ? 4 : 8).map((i) => ({
@@ -98,6 +104,7 @@ export async function POST(req: Request) {
       corner: (i.corner ?? "").slice(0, 200),
     }));
     await redis().set(key, items, { ex: KEEP_SECONDS }).catch(console.error);
+    await logAi(who.uid, "playbook", { topic, side, after }, items);
     return NextResponse.json({ items });
   } catch (err) {
     return errorResponse(err);

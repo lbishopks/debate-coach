@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { logAi } from "@/lib/audit";
 import type Anthropic from "@anthropic-ai/sdk";
 import { cleanPrefs, factStyleText } from "@/lib/prefs";
 import { SMART_MODEL, clip, costOf, errorResponse, getClient, isDemo } from "@/lib/server";
@@ -69,11 +70,13 @@ export async function POST(req: Request) {
     }
     await addCost(who.uid, spent).catch(console.error);
     if (!res || res.stop_reason === "refusal") {
+      await logAi(who.uid, "factcheck", { claim }, `(no answer: ${res?.stop_reason})`);
       await refund(who.uid, "fact").catch(console.error);
       return NextResponse.json({ error: "The AI couldn't check that one." }, { status: 422 });
     }
 
     const { text, sources } = textAndSources(res.content);
+    await logAi(who.uid, "factcheck", { claim }, { answer: text, sources });
     return NextResponse.json({ ...parse(text), sources });
   } catch (err) {
     await refund(who.uid, "fact").catch(console.error);
