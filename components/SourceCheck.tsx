@@ -63,7 +63,7 @@ export function SourceCheckButton({ busy, onCheck }: { busy: boolean; onCheck: (
                 go({ url: url.trim() });
               }}
             >
-              <input value={url} onChange={(e) => { setUrl(e.target.value); setErr(""); }} placeholder="Paste a website link" inputMode="url" enterKeyHint="go" autoFocus />
+              <input value={url} onChange={(e) => { setUrl(e.target.value); setErr(""); }} placeholder="Paste a website link" inputMode="url" enterKeyHint="go" />
               {url.trim() ? <button className="btn primary">Check</button> : <button type="button" className="btn" onClick={paste}>📋 Paste</button>}
             </form>
             <div className="src-or">or</div>
