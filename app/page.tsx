@@ -3,13 +3,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { SignInButton, SignUpButton, UserButton, useAuth, useClerk } from "@clerk/nextjs";
 import Link from "next/link";
-import { CopyCard, FactResult, Rich, ScorecardView, type ScorecardData, Sheet, copyText, plain, type Fact } from "@/components/Cards";
+import { CopyCard, FactResult, Rich, ScorecardView, type ScorecardData, Sheet, SheetExport, copyText, plain, type Fact } from "@/components/Cards";
 import { FeedbackProvider, Vote } from "@/components/Feedback";
 import { BigAnswer, CHANNEL, type BigState, liveParse } from "@/components/BigAnswer";
 import { type Pin, PinButton, PinProvider, PinnedStrip } from "@/components/Pins";
 import { DeepgramListener, type Segment } from "@/lib/deepgram";
 import { BELIEFS_MAX, DEFAULT_PREFS, LANGUAGES, LENGTHS, STYLES, STYLE_HELP, TONES, TONE_HELP, type Prefs, cleanPrefs } from "@/lib/prefs";
-import { type Debate, type DebateSummary, listDebates, newDebateId, saveDebate } from "@/lib/history";
+import { type Debate, type DebateSummary, getDebate, listDebates, newDebateId, saveDebate } from "@/lib/history";
 
 type Comeback = { kind: string; text: string };
 type Fallacy = { name: string; counter: string };
@@ -898,6 +898,8 @@ export default function Home() {
   const [rebutBusy, setRebutBusy] = useState(false);
   const [killCopiedAt, setKillCopiedAt] = useState(0);
   const seenBatchRef = useRef(0);
+  // Arguments the user added ("+ Add"), kept on this device per topic and side, with their answer once known.
+  const [myArgsRaw, setMyArgsRaw] = useSaved("dc.myArgs", "{}");
   // Answers from the mic (or Auto mode) show as the card too.
   useEffect(() => {
     const b = batches[0];
@@ -1251,6 +1253,49 @@ export default function Home() {
     const now = Date.now();
     debateRef.current = { id: newDebateId(), kind: "live", startedAt: now, endedAt: now, topic, side, me: mine, lines: [], comebacks: [], facts: [], pins: pins.map((p) => p.text) };
   };
+  // "Continue this debate" from history: reopen it on the live screen where it left off.
+  const [resuming, setResuming] = useState("");
+  const resumedRef = useRef(false);
+  useEffect(() => {
+    if (resumedRef.current || !me) return;
+    const id = new URLSearchParams(location.search).get("continue");
+    if (!id) return;
+    resumedRef.current = true;
+    history.replaceState(null, "", "/");
+    if (me.limits.live <= 0) return showPlans("Live comebacks are on Mid and Premium. Pick a plan to keep debating.");
+    if (liveLeft <= 0) return showPlans("You've used all your live hours this month. They reset on the 1st.");
+    setResuming("Opening your debate…");
+    getDebate(id)
+      .then((d) => {
+        d.kind = "live";
+        setTopic(d.topic);
+        setSide(d.side);
+        setMe(d.me);
+        // What was said before: context for the next answers (already saved, so not saved twice).
+        const old: Line[] = d.lines.filter((l) => !l.text.startsWith("[I used ")).slice(-200).map((l) => ({ t: l.t, text: l.text, speaker: l.speaker }));
+        old.forEach((l) => loggedRef.current.add(l));
+        setLines(old);
+        claimsRef.current = d.comebacks.map((b) => b.claim?.trim() ?? "").filter(Boolean).slice(-30);
+        // The last exchanges come back as cards, so "They replied" carries on from the last one.
+        const cards: Card[] = [
+          ...(d.asks ?? []).filter((a) => a.question.startsWith("They said: ")).map((a) => {
+            const corner = a.points.find((p) => /^corner them:/i.test(plain(p)));
+            return { id: a.t, they: a.question.slice(11), kill: a.answer, corner: corner?.replace(/^\**corner them:\**\s*/i, ""), extra: a.points.filter((p) => p !== corner), from: "typed" as const };
+          }),
+          ...d.comebacks.filter((b) => b.items[0]).map((b) => ({ id: b.t, they: b.claim || "What they said", kill: b.items[0].text, corner: b.items.find((i) => i.kind === "Gotcha")?.text, from: "heard" as const })),
+        ].sort((a, b) => a.id - b.id).slice(-6);
+        debateRef.current = d;
+        setTrail(cards);
+        setView(cards.length ? "card" : "grid");
+        // Their likely replies load when "They replied" is tapped.
+        setFact(null);
+        setScreen("live");
+        setResuming("");
+      })
+      .catch((e) => { console.error("resume failed", e); setResuming("Couldn't open that debate. Start a new one below."); });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [me]);
+
   const saveHistory = useCallback((now = false) => {
     const d = debateRef.current;
     if (!d) return;
@@ -1497,6 +1542,7 @@ export default function Home() {
         </header>
         <h1 className="screen-title">What are you debating?</h1>
         <p className="sub">Set this once. Then tap Go live and put this device next to your phone.</p>
+        {resuming && <p className="thinking"><span className="dot live" /> {resuming}</p>}
         {usageLine}
         {meErr && <p className="error">{meErr}</p>}
         {score && (
@@ -1619,6 +1665,7 @@ export default function Home() {
             <h2>Prep sheet</h2>
             {sheet ? (
               <>
+                <SheetExport md={sheet} title={`${topic || "Debate"}${side ? ` (${side})` : ""}`} />
                 <Sheet md={sheet} />
                 <button className="btn big primary" style={{ marginTop: 16 }} onClick={goLive}>● Go live with this</button>
               </>
@@ -1777,6 +1824,28 @@ export default function Home() {
       saveHistory();
     }
   };
+  // ----- Their arguments the user added themselves -----
+  const argsKey = `${norm(topic)}|${norm(side)}`;
+  const allMyArgs: Record<string, PlayItem[]> = (() => {
+    try {
+      return JSON.parse(myArgsRaw) || {};
+    } catch {
+      return {};
+    }
+  })();
+  const myArgs = allMyArgs[argsKey] ?? [];
+  const saveMyArgs = (list: PlayItem[]) => setMyArgsRaw(JSON.stringify({ ...allMyArgs, [argsKey]: list.slice(0, 16) }));
+  /** Adds (or updates) one of their arguments as a square for next time. */
+  const rememberArg = (they: string, answer = "", corner = "") => {
+    const t = they.trim();
+    if (!t || playbookNow.some((it) => norm(it.they_say) === norm(t))) return;
+    const others = myArgs.filter((it) => norm(it.they_say) !== norm(t));
+    const had = myArgs.find((it) => norm(it.they_say) === norm(t));
+    saveMyArgs([{ they_say: t, answer: answer || had?.answer || "", corner: corner || had?.corner || "", keys: [], mine: true } as PlayItem, ...others]);
+  };
+  const forgetArg = (it: PlayItem) => saveMyArgs(myArgs.filter((x) => norm(x.they_say) !== norm(it.they_say)));
+  const tapArg = (it: PlayItem, chain: boolean) => (it.answer ? pickArg(it, chain) : rebut(it.they_say));
+
   // ----- Tap-first live screen -----
   // Their likely arguments are buttons; a tap shows the ready answer at once. "They replied" shows their
   // likely replies to that answer (fetched in the background while the answer is on screen).
@@ -1797,8 +1866,16 @@ export default function Home() {
     loadNext(c);
     document.querySelector(".tf-main")?.scrollTo({ top: 0 });
   };
-  const pickArg = (it: PlayItem, chain: boolean) =>
-    showCard({ id: Date.now(), they: it.they_say, kill: it.answer, corner: it.corner || undefined, from: "playbook" }, chain);
+  const pickArg = (it: PlayItem, chain: boolean) => {
+    const c: Card = { id: Date.now(), they: it.they_say, kill: it.answer, corner: it.corner || undefined, from: "playbook" };
+    showCard(c, chain);
+    // Saved like a typed one, so the debate can be picked up again from history.
+    const d = debateRef.current;
+    if (d) {
+      (d.asks ??= []).push({ t: c.id, kind: "question", question: `They said: ${c.they}`, answer: c.kill, points: c.corner ? [`Corner them: ${c.corner}`] : [], sources: [] });
+      saveHistory();
+    }
+  };
   const updateCard = (id: number, patch: Partial<Card>) => setTrail((t) => t.map((c) => (c.id === id ? { ...c, ...patch } : c)));
   /** The exchange so far, so the next answer fits it. */
   const trailText = (t: Card[]) => t.filter((c) => c.kill && !c.err).map((c) => `OPPONENT: ${c.they}\nME: ${plain(c.kill)}`).join("\n");
@@ -1808,6 +1885,7 @@ export default function Home() {
     const text = (raw ?? ask).trim();
     if (!text || rebutBusy) return;
     const chain = view !== "grid" && trail.length > 0;
+    if (!chain) rememberArg(text); // a new square under "What did they just say?" for next time
     const before = chain ? trailText(trail) : "";
     const heardNow = recentText(60_000);
     const c: Card = { id: Date.now(), they: text, kill: "", from: "typed", streaming: true };
@@ -1823,6 +1901,7 @@ export default function Home() {
       const corner = data.points.find((p) => /^corner them:/i.test(plain(p)));
       const done: Card = { ...c, streaming: false, searching: false, kill: data.answer, corner: corner?.replace(/^\**corner them:\**\s*/i, ""), extra: data.points.filter((p) => p !== corner) };
       updateCard(c.id, done);
+      if (!chain) rememberArg(text, data.answer, done.corner ?? "");
       setDemo(Boolean(data.demo));
       loadNext(done);
       const d = debateRef.current;
@@ -1843,6 +1922,13 @@ export default function Home() {
     setKillCopiedAt(c.id);
     setTimeout(() => setKillCopiedAt(0), 1500);
   };
+
+  // Typing in the bottom box is how a new argument is added; this square just points there.
+  const addBox = (
+    <button className="tf-arg tf-add" onClick={() => document.querySelector<HTMLInputElement>(".cl-input input")?.focus()}>
+      <span>＋</span> Type a new one below. It&apos;s saved here.
+    </button>
+  );
 
   // ----- LIVE (chat layout) -----
   type ChatItem =
@@ -2044,7 +2130,12 @@ export default function Home() {
                 ))}
               </div>
             )}
-            {panel === "prep" && sheet && <Sheet md={sheet} />}
+            {panel === "prep" && sheet && (
+              <>
+                <SheetExport md={sheet} title={`${topic || "Debate"}${side ? ` (${side})` : ""}`} />
+                <Sheet md={sheet} />
+              </>
+            )}
             {panel === "settings" && (
               <div className="stack">
                 <div className="mode-switch" role="group" aria-label="How it helps">
@@ -2217,19 +2308,29 @@ export default function Home() {
           <div>
             <p className="tf-q">What did they just say? <span>Tap it.</span></p>
             {playbookNow.length === 0 ? (
-              me && me.limits.live > 0 && topic.trim() ? (
-                <div className="tf-grid">{[0, 1, 2, 3, 4, 5].map((i) => <div key={i} className="tf-arg skeleton" />)}</div>
-              ) : (
-                <p className="hint">Type what they said below and get your answer.</p>
-              )
+              <div className="tf-grid">
+                {myArgs.map((it, i) => (
+                  <div key={i} className="tf-cell">
+                    <button className="tf-arg mine" onClick={() => tapArg(it, false)}><small>✎ Added by you</small>{it.they_say}</button>
+                    <button className="tf-del" onClick={() => forgetArg(it)} aria-label="Remove">×</button>
+                  </div>
+                ))}
+                {me && me.limits.live > 0 && topic.trim() && [0, 1, 2, 3].map((i) => <div key={i} className="tf-arg skeleton" />)}
+                {addBox}
+              </div>
             ) : (
               <div className="tf-grid">
-                {[...(ready ? [ready] : []), ...playbookNow.filter((it) => it !== ready)].map((it, i) => (
-                  <button key={i} className={`tf-arg ${it === ready ? "heard" : ""}`} onClick={() => pickArg(it, false)}>
-                    {it === ready && <small>🎙 Sounds like this</small>}
-                    {it.they_say}
-                  </button>
+                {[...(ready ? [ready] : []), ...myArgs, ...playbookNow.filter((it) => it !== ready)].map((it, i) => (
+                  <div key={i} className="tf-cell">
+                    <button className={`tf-arg ${it === ready ? "heard" : ""} ${myArgs.includes(it) ? "mine" : ""}`} onClick={() => tapArg(it, false)}>
+                      {it === ready && <small>🎙 Sounds like this</small>}
+                      {myArgs.includes(it) && <small>✎ Added by you</small>}
+                      {it.they_say}
+                    </button>
+                    {myArgs.includes(it) && <button className="tf-del" onClick={() => forgetArg(it)} aria-label="Remove">×</button>}
+                  </div>
                 ))}
+                {addBox}
               </div>
             )}
           </div>

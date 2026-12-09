@@ -512,3 +512,15 @@ textarea.beliefs { min-height: 70px; }
 .tf-menu-star { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--muted); padding: 4px 2px; }
 .tf-menu-h { font-size: 15px; margin-top: 4px; }
 .tf-top .cl-panel { margin-top: 8px; }
+.sheet-export { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0; }
+.tf-cell { position: relative; display: flex; }
+.tf-cell > .tf-arg { flex: 1; }
+.tf-cell:has(.heard) { grid-column: 1 / -1; }
+.tf-arg.mine { border-color: rgba(124,92,255,.6); }
+.tf-arg.mine small { color: #a996ff; }
+.tf-del { position: absolute; top: 2px; right: 2px; width: 28px; height: 28px; border: none; background: none; color: var(--muted); font-size: 18px; cursor: pointer; }
+.tf-add { border-style: dashed; color: var(--muted); align-items: center; text-align: center; }
+.tf-add span { font-size: 22px; line-height: 1; color: var(--accent2); }
+.tf-add-form { cursor: default; gap: 6px; }
+.tf-add-form textarea { width: 100%; box-sizing: border-box; font: inherit; font-size: 15px; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; resize: none; }
+.tf-add-form div { display: flex; gap: 8px; align-items: center; }
