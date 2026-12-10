@@ -14,7 +14,7 @@ import { addCost, chargeLive, consume, freeUseByIp, getUsage, rateLimit, spentTo
 /** Free-plan uses allowed per network address per month, across all accounts. */
 const FREE_PER_IP = 2;
 
-const DEEPGRAM_PER_MIN = 0.0048; // dollars, Deepgram nova-3 streaming
+const DEEPGRAM_PER_MIN = 0.0068; // dollars: Deepgram nova-3 streaming $0.0048 + speaker detection (diarization) $0.0020
 
 export type Who = { uid: string; plan: Plan };
 
