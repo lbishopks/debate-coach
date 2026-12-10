@@ -8,6 +8,7 @@ import Link from "next/link";
 import { SourceCheckButton, looksLikeUrl, type SourceInput } from "@/components/SourceCheck";
 import { CopyCard, FactResult, Rich, ScorecardView, type ScorecardData, Sheet, SheetExport, copyText, plain, type Fact } from "@/components/Cards";
 import { FeedbackProvider, Vote } from "@/components/Feedback";
+import { AdjustButton, AdjustChips, AdjustProvider } from "@/components/Adjust";
 import { BigAnswer, CHANNEL, type BigState, liveParse } from "@/components/BigAnswer";
 import { type Pin, PinButton, PinProvider, PinnedStrip } from "@/components/Pins";
 import { Landing } from "@/components/Landing";
@@ -24,7 +25,7 @@ type Coach = { kill_shot?: string; fallacy?: Fallacy | null; contradiction?: Con
 type Panel = "" | "topic" | "points" | "pins" | "playbook" | "prep" | "settings";
 type PlayItem = { they_say: string; answer: string; keys: string[]; corner?: string };
 /** One answer on the tap-first live screen: what they said and what to say back. */
-type Card = { id: number; they: string; kill: string; corner?: string; extra?: string[]; from: "playbook" | "typed" | "heard"; streaming?: boolean; searching?: boolean; err?: string };
+type Card = { id: number; they: string; kill: string; prev?: { kill: string; how: string }[]; how?: string; corner?: string; extra?: string[]; from: "playbook" | "typed" | "heard"; streaming?: boolean; searching?: boolean; err?: string };
 type Batch = { id: number; items: Comeback[]; claim?: string } & Coach;
 type Line = { t: number; text: string; speaker?: number };
 
@@ -954,13 +955,14 @@ export default function Home() {
 
   // ----- Quick question (live screen) -----
   type AskKind = "question" | "argument";
-  type AskAnswer = { id: number; kind: AskKind; question: string; answer: string; points: string[]; date: string; sources: { title: string; url: string; age?: string }[]; demo?: boolean };
+  type AskAnswer = { id: number; kind: AskKind; question: string; answer: string; points: string[]; date: string; sources: { title: string; url: string; age?: string }[]; demo?: boolean; prev?: { answer: string; how: string }[]; how?: string };
   const [ask, setAsk] = useState("");
   const [askBusy, setAskBusy] = useState<AskKind | "">("");
   const [askLog, setAskLog] = useState<AskAnswer[]>([]); // newest first
   const [askOpen, setAskOpen] = useState(false); // the pop-up (Auto mode)
   const [askErr, setAskErr] = useState("");
   const [askCopied, setAskCopied] = useState(0);
+  const [adjAsk, setAdjAsk] = useState(0); // the answer whose "Adjust it" chips are open
   // Chat layout state (live screen)
   const [youLog, setYouLog] = useState<{ t: number; text: string; kind: AskKind }[]>([]);
   const [factLog, setFactLog] = useState<{ t: number; fact: Fact }[]>([]);
@@ -1501,6 +1503,8 @@ export default function Home() {
 
   // Context sent with 👍 / 👎 so feedback can be grouped by topic and style.
   const fbCtx = { topic, tone: prefs.tone, style: prefs.style };
+  // Context for "Adjust it" (rewrite an answer shorter, harsher, funnier, or the user's own way).
+  const adjCtx = { topic, side, prefs, onUpgrade: () => showPlans("Changing answers is part of live help on Mid and Premium.") };
 
   // ================= SCREENS =================
 
@@ -1865,15 +1869,15 @@ export default function Home() {
 
   if (screen === "ask") {
     return (
-      <FeedbackProvider value={fbCtx}>
+      <FeedbackProvider value={fbCtx}><AdjustProvider value={adjCtx}>
         <AskChat topic={topic} setTopic={setTopic} prefs={prefs} onBack={() => setScreen("setup")} onUsed={refreshMe} onUpgrade={() => showPlans()} usage={usageLine} />
-      </FeedbackProvider>
+      </AdjustProvider></FeedbackProvider>
     );
   }
 
   if (screen === "fact") {
     return (
-      <FeedbackProvider value={fbCtx}>
+      <FeedbackProvider value={fbCtx}><AdjustProvider value={adjCtx}>
       <div className="wrap" style={{ maxWidth: 640 }}>
         <header>
           <button className="link" onClick={() => setScreen("setup")}>← Back</button>
@@ -1903,7 +1907,7 @@ export default function Home() {
           <button className="link" onClick={() => setScreen("ask")}>💬 Have a question instead? Ask anything</button>
         </div>
       </div>
-      </FeedbackProvider>
+      </AdjustProvider></FeedbackProvider>
     );
   }
 
@@ -2132,7 +2136,7 @@ export default function Home() {
   );
 
   return (
-    <FeedbackProvider value={fbCtx}>
+    <FeedbackProvider value={fbCtx}><AdjustProvider value={adjCtx}>
     <PinProvider value={pinCtx}>
     {howOpen && <HowItWorks overlay doneLabel="Back to my debate" onDone={() => setHowOpen(false)} />}
     <div className="cl-wrap" onClickCapture={() => { if (dgAvailable) warmAudio(); }} onTouchEndCapture={() => { if (dgAvailable) warmAudio(); }}>
@@ -2366,7 +2370,24 @@ export default function Home() {
                 {c.u.text}
               </div>
             );
-          if (c.type === "answer") return <div key={`a${c.a.id}`} className="cl-msg ai">{askCard(c.a)}</div>;
+          if (c.type === "answer") {
+            const a = c.a;
+            const setA = (patch: Partial<AskAnswer>) => setAskLog((l) => l.map((x) => (x.id === a.id ? { ...x, ...patch } : x)));
+            return (
+              <div key={`a${a.id}`} className="cl-msg ai ask-adj">
+                {askCard(a)}
+                {a.how && <div className="adj-tag">✎ {a.how}</div>}
+                <AdjustButton open={adjAsk === a.id} onClick={() => setAdjAsk(adjAsk === a.id ? 0 : a.id)} />
+                {adjAsk === a.id && (
+                  <AdjustChips
+                    text={a.answer}
+                    onDone={(t, how) => setA({ answer: t, how, prev: [...(a.prev ?? []), { answer: a.answer, how: a.how ?? "" }] })}
+                    onUndo={a.prev?.length ? () => { const p = a.prev!; const last = p[p.length - 1]; setA({ answer: last.answer, how: last.how || undefined, prev: p.slice(0, -1) }); } : undefined}
+                  />
+                )}
+              </div>
+            );
+          }
           if (c.type === "coach") return <div key={`c${c.b.id}`} className="cl-msg ai">{coachCard(c.b, c.b === latest)}</div>;
           return (
             <div key={`f${c.t}-${i}`} className="cl-msg ai">
@@ -2407,13 +2428,25 @@ export default function Home() {
               <div className="error">{card.err} <button className="link" onClick={() => rebut(card.they)}>Try again</button></div>
             ) : (
               <button className={`tf-kill ${killCopiedAt === card.id ? "copied" : ""}`} onClick={() => takeKill(card)} disabled={!card.kill}>
-                <span className="tf-kill-tag">🎯 SAY THIS {killCopiedAt === card.id ? "· Copied ✓" : card.kill && !card.streaming ? "· tap to copy" : ""}</span>
+                <span className="tf-kill-tag">🎯 SAY THIS {killCopiedAt === card.id ? "· Copied ✓" : card.kill && !card.streaming ? "· tap to copy" : ""}{card.how && <em className="adj-how"> ✎ {card.how}</em>}</span>
                 {card.kill ? (
                   <span className="tf-kill-text"><Rich text={card.kill} />{card.streaming && <span className="caret" />}</span>
                 ) : (
                   <span className="thinking"><span className="dot live" /> {card.searching ? "Checking the facts…" : "Getting your kill shot…"}</span>
                 )}
               </button>
+            )}
+            {card.kill && !card.streaming && !card.err && (
+              <AdjustChips
+                key={card.id}
+                text={card.kill}
+                they={card.they}
+                onDone={(t, how) => {
+                  updateCard(card.id, { kill: t, how, prev: [...(card.prev ?? []), { kill: card.kill, how: card.how ?? "" }] });
+                  if (card.from !== "playbook") rememberArg(card.they, t, card.corner ?? "");
+                }}
+                onUndo={card.prev?.length ? () => { const p = card.prev!; const last = p[p.length - 1]; updateCard(card.id, { kill: last.kill, how: last.how || undefined, prev: p.slice(0, -1) }); } : undefined}
+              />
             )}
             {card.corner && (
               <button className="tf-corner" onClick={() => { copyText(plain(card.corner!)); markUsed(card.corner!, "Corner question"); }}>
@@ -2535,6 +2568,6 @@ export default function Home() {
       </footer>
     </div>
     </PinProvider>
-    </FeedbackProvider>
+    </AdjustProvider></FeedbackProvider>
   );
 }

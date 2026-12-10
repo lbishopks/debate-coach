@@ -11,6 +11,7 @@ const KIND: Record<string, string> = {
   ask: "Ask / typed",
   factcheck: "Fact check",
   checksource: "Link/file check",
+  adjust: "Adjusted answer",
   prep: "Prep sheet",
   playbook: "Playbook",
   scorecard: "Scorecard",
