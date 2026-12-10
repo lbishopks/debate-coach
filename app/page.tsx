@@ -12,6 +12,7 @@ import { BigAnswer, CHANNEL, type BigState, liveParse } from "@/components/BigAn
 import { type Pin, PinButton, PinProvider, PinnedStrip } from "@/components/Pins";
 import { Landing } from "@/components/Landing";
 import { HowItWorks } from "@/components/HowItWorks";
+import { AskChat } from "@/components/AskChat";
 import { DeepgramListener, type Segment } from "@/lib/deepgram";
 import { BELIEFS_MAX, DEFAULT_PREFS, LANGUAGES, LENGTHS, POLITICS, STYLES, STYLE_HELP, TONES, TONE_HELP, type Prefs, cleanPrefs, voiceKey } from "@/lib/prefs";
 import { type Debate, type DebateSummary, getDebate, listDebates, newDebateId, saveDebate } from "@/lib/history";
@@ -27,7 +28,7 @@ type Card = { id: number; they: string; kill: string; corner?: string; extra?: s
 type Batch = { id: number; items: Comeback[]; claim?: string } & Coach;
 type Line = { t: number; text: string; speaker?: number };
 
-type Screen = "setup" | "live" | "prep" | "fact" | "style" | "plans";
+type Screen = "setup" | "live" | "prep" | "fact" | "style" | "plans" | "ask";
 type Limits = { live: number; fact: number; prep: number };
 type PlanInfo = { id: string; name: string; priceCents: number; limits: Limits; blurb: string };
 type Me = { plan: string; used: Limits; limits: Limits; paused: boolean; billing: boolean; endsAt?: number | null; plans: PlanInfo[] };
@@ -1714,6 +1715,9 @@ export default function Home() {
           </details>
         </div>
 
+        <button className="btn big teal ask-anything" onClick={() => setScreen("ask")}>
+          💬 Ask anything <span>Facts, numbers, sources, background</span>
+        </button>
         <div className="row">
           <button className="btn" onClick={() => setScreen("prep")}>📝 Prep this topic first</button>
           <button className="btn" onClick={() => { setFact(null); setFactErr(""); setScreen("fact"); }}>✓ Fact check something</button>
@@ -1859,6 +1863,14 @@ export default function Home() {
     );
   }
 
+  if (screen === "ask") {
+    return (
+      <FeedbackProvider value={fbCtx}>
+        <AskChat topic={topic} setTopic={setTopic} prefs={prefs} onBack={() => setScreen("setup")} onUsed={refreshMe} onUpgrade={() => showPlans()} usage={usageLine} />
+      </FeedbackProvider>
+    );
+  }
+
   if (screen === "fact") {
     return (
       <FeedbackProvider value={fbCtx}>
@@ -1888,6 +1900,7 @@ export default function Home() {
           {factUpgrade && upgradeBtn}
           {fact && <div style={{ marginTop: 6 }}><FactResult fact={fact} /></div>}
           {usageLine}
+          <button className="link" onClick={() => setScreen("ask")}>💬 Have a question instead? Ask anything</button>
         </div>
       </div>
       </FeedbackProvider>

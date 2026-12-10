@@ -1,9 +1,9 @@
 "use client";
 
-type Ev = { t: number; kind: string; vote: string; reason?: string; text: string; label?: string; topic?: string; tone?: string; style?: string };
+type Ev = { t: number; kind: string; vote: string; reason?: string; note?: string; text: string; label?: string; topic?: string; tone?: string; style?: string };
 export type FeedbackData = { totals: Record<string, number>; recent: Ev[] };
 
-const KINDS: [string, string][] = [["comeback", "Comebacks"], ["point", "Talking points"], ["fact", "Fact checks"]];
+const KINDS: [string, string][] = [["comeback", "Comebacks"], ["point", "Talking points"], ["fact", "Fact checks"], ["ask", "Ask anything"]];
 const REASONS = ["Wrong", "Weak", "Too long", "Off topic", "Offensive"];
 
 function when(t: number) {
@@ -21,6 +21,7 @@ export default function FeedbackView({ data }: { data: FeedbackData }) {
     copies.set(e.text, c);
   }
   const topCopied = [...copies.values()].sort((a, b) => b.count - a.count).slice(0, 8);
+  const notes = data.recent.filter((e) => e.vote === "note" && e.note).slice(0, 40);
   const downs = data.recent.filter((e) => e.vote === "down").slice(0, 30);
   const reasonFor = (d: Ev) => data.recent.find((e) => e.vote === "reason" && e.text === d.text && e.t >= d.t && e.t - d.t < 120_000)?.reason;
 
@@ -39,6 +40,18 @@ export default function FeedbackView({ data }: { data: FeedbackData }) {
             </div>
           );
         })}
+      </div>
+
+      <div className="card">
+        <h2>Written feedback ✍ ({KINDS.reduce((a, [k]) => a + n(`${k}:note`), 0)})</h2>
+        {notes.length === 0 && <p className="hint">Nobody has typed feedback yet.</p>}
+        {notes.map((e, i) => (
+          <p key={i} className="fb-row">
+            <span className="hint">{when(e.t)} · {e.kind}{e.topic ? ` · ${e.topic}` : ""}</span>
+            <br /><b>&ldquo;{e.note}&rdquo;</b>
+            <br /><span className="hint">On: {e.text.length > 220 ? e.text.slice(0, 220) + "…" : e.text}</span>
+          </p>
+        ))}
       </div>
 
       <div className="card">

@@ -1,15 +1,17 @@
 // Feedback on AI answers (👍 / 👎 / copied), stored in Upstash Redis over its REST API.
 // Uses the same settings as the rest of the app (KV_REST_API_URL / KV_REST_API_TOKEN from the Vercel Marketplace).
 
-export const KINDS = ["comeback", "point", "fact"] as const;
+export const KINDS = ["comeback", "point", "fact", "ask"] as const;
 export const VOTES = ["up", "down", "copy"] as const;
 export const REASONS = ["Wrong", "Weak", "Too long", "Off topic", "Offensive"] as const;
 
 export type FeedbackEvent = {
   t: number;
   kind: (typeof KINDS)[number];
-  vote: (typeof VOTES)[number] | "reason";
+  vote: (typeof VOTES)[number] | "reason" | "note";
   reason?: string;
+  /** What the user typed (vote "note"). */
+  note?: string;
   text: string;
   label?: string; // e.g. "Counter", "MISLEADING"
   topic?: string;
@@ -43,7 +45,7 @@ async function pipeline(cmds: (string | number)[][]) {
 }
 
 export async function saveFeedback(e: FeedbackEvent) {
-  const field = e.vote === "reason" ? `reason:${e.reason}` : `${e.kind}:${e.vote}`;
+  const field = e.vote === "reason" ? `reason:${e.reason}` : `${e.kind}:${e.vote}`; // "note" counts as kind:note
   await pipeline([
     ["LPUSH", EVENTS, JSON.stringify(e)],
     ["LTRIM", EVENTS, 0, KEEP_EVENTS - 1],
