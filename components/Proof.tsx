@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useEffect, useState } from "react";
 import { ago, copyText, plain } from "@/components/Cards";
+import { AskAboutButton } from "@/components/AskAbout";
 import { proofText, type ProofClaim, type ProofMode, type ProofResult } from "@/lib/proof";
 
 // "📎 Proof" on the user's own answers and "🔍 Prove it wrong" on what the opponent said:
@@ -165,6 +166,7 @@ function ClaimProof({ c, onAnother }: { c: ProofClaim; onAnother: () => Promise<
         <button type="button" className="btn small proof-again" disabled={busy} onClick={(e) => { e.stopPropagation(); again(); }}>
           {busy ? "Searching…" : "🔄 Find a different source"}
         </button>
+        <AskAboutButton text={proofText(c)} label="Reference" pill small />
       </div>
       {err && <p className="adj-err">{err}</p>}
     </div>

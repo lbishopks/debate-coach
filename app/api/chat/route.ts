@@ -34,7 +34,7 @@ function cleanHistory(raw: unknown): Turn[] {
 
 export async function POST(req: Request) {
   const body = await req.json().catch(() => ({}));
-  const question = clip(body.question, 800);
+  const question = clip(body.question, 2000);
   if (!question) return NextResponse.json({ error: "Type a question first." }, { status: 400 });
   const topic = clip(body.topic, 300);
   if (!topic) return NextResponse.json({ error: "Pick the subject you're debating first." }, { status: 400 });

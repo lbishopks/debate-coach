@@ -3,6 +3,7 @@
 // "Ask anything": a simple chat for questions and info requests (facts, numbers, background,
 // sources, both sides). Follow-ups remember the conversation. Answers stream in as they are written.
 import { Proof } from "@/components/Proof";
+import { ABOUT_EXAMPLES, type AskAboutItem, withAbout } from "@/components/AskAbout";
 import { useEffect, useRef, useState } from "react";
 import { Rich, ago, copyText, plain } from "@/components/Cards";
 import type { Source } from "@/lib/sources";
@@ -54,7 +55,7 @@ function Answer({ text }: { text: string }) {
   );
 }
 
-export function AskChat({ topic, setTopic, prefs, onBack, onUsed, onUpgrade, usage }: {
+export function AskChat({ topic, setTopic, prefs, onBack, onUsed, onUpgrade, usage, about }: {
   topic: string;
   setTopic: (t: string) => void;
   prefs: Prefs;
@@ -62,6 +63,8 @@ export function AskChat({ topic, setTopic, prefs, onBack, onUsed, onUpgrade, usa
   onUsed: () => void;
   onUpgrade: () => void;
   usage?: React.ReactNode;
+  /** "Ask about this": the piece of info the questions are about. Starts a separate chat. */
+  about?: AskAboutItem | null;
 }) {
   const [turns, setTurns] = useState<ChatTurn[]>([]);
   const [chatId, setChatId] = useState("");
@@ -78,6 +81,7 @@ export function AskChat({ topic, setTopic, prefs, onBack, onUsed, onUpgrade, usa
 
   // The current chat survives a reload or switching screens.
   useEffect(() => {
+    if (about) return void inputRef.current?.focus(); // a chat about one item starts fresh
     try {
       const s = JSON.parse(localStorage.getItem(STORE) || "null");
       if (s && Array.isArray(s.turns)) {
@@ -95,7 +99,7 @@ export function AskChat({ topic, setTopic, prefs, onBack, onUsed, onUpgrade, usa
   useEffect(() => {
     // Skip the first run: the saved chat hasn't reached state yet, so saving now would erase it.
     if (!restored.current) return void (restored.current = true);
-    if (busy) return;
+    if (busy || about) return;
     try {
       localStorage.setItem(STORE, JSON.stringify({ id: chatId, topic: topic.trim(), turns: turns.filter((t) => !t.status).slice(-30) }));
     } catch {}
@@ -140,7 +144,7 @@ export function AskChat({ topic, setTopic, prefs, onBack, onUsed, onUpgrade, usa
       const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question, history, topic, prefs }),
+        body: JSON.stringify({ question: withAbout(about, question), history, topic, prefs }),
       });
       let final: { answer: string; sources: Source[] } | null = null;
       if (!res.ok || !res.body || (res.headers.get("content-type") ?? "").includes("application/json")) {
@@ -218,7 +222,7 @@ export function AskChat({ topic, setTopic, prefs, onBack, onUsed, onUpgrade, usa
         <button className="link" onClick={onBack}>← Back</button>
         {turns.length > 0 && <button className="btn small" onClick={newChat} disabled={busy}>＋ New chat</button>}
       </header>
-      <h1 className="screen-title">💬 Ask anything</h1>
+      <h1 className="screen-title">{about ? "💬 Ask about this" : "💬 Ask anything"}</h1>
       {editing ? (
         <form className="card chat-subject-edit" onSubmit={startSubject}>
           <label>What subject are you debating?</label>
@@ -234,7 +238,20 @@ export function AskChat({ topic, setTopic, prefs, onBack, onUsed, onUpgrade, usa
           <button className="link" disabled={busy} onClick={() => { setSubject(topic); setEditing(true); }}>Change</button>
         </div>
       )}
-      {!editing && turns.length === 0 && (
+      {about && (
+        <div className="about-box">
+          <span className="about-label">💬 Asking about · {about.label}</span>
+          <p>{about.text.length > 400 ? about.text.slice(0, 400) + "…" : about.text}</p>
+        </div>
+      )}
+      {about && !editing && turns.length === 0 && (
+        <div className="chat-examples">
+          {ABOUT_EXAMPLES.map((e) => (
+            <button key={e} className="chip" onClick={() => send(e)}>{e}</button>
+          ))}
+        </div>
+      )}
+      {!about && !editing && turns.length === 0 && (
         <>
           <p className="sub">Ask a question or request any info about <b>{topic}</b>: facts, numbers, background, what a law or verse says, both sides, or sources. Ask follow-ups like a normal chat.</p>
           <div className="chat-examples">
@@ -285,7 +302,7 @@ export function AskChat({ topic, setTopic, prefs, onBack, onUsed, onUpgrade, usa
           value={q}
           onChange={(e) => setQ(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }}
-          placeholder={turns.length ? "Ask a follow-up…" : `Ask anything about ${topic}…`}
+          placeholder={turns.length ? "Ask a follow-up…" : about ? "Type your question about this…" : `Ask anything about ${topic}…`}
         />
         <button className="btn primary" disabled={busy || !q.trim()}>{busy ? "…" : "Ask"}</button>
       </form>}
