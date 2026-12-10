@@ -80,8 +80,12 @@ export function LearnedList() {
       .catch(() => { setList([]); setErr("Couldn't load what the app learned."); });
   }
   const remove = (id: string) => {
+    const before = list;
     setList((l) => (id === "all" ? [] : (l ?? []).filter((x) => x.id !== id)));
-    fetch(`/api/learn?id=${encodeURIComponent(id)}`, { method: "DELETE" }).catch(() => {});
+    setErr("");
+    // Only looks forgotten if the server really forgot it; otherwise put it back and say so.
+    const failed = () => { setList(before); setErr("Couldn't forget that. Try again."); };
+    fetch(`/api/learn?id=${encodeURIComponent(id)}`, { method: "DELETE" }).then((r) => { if (!r.ok) failed(); }).catch(failed);
   };
   return (
     <div>
@@ -103,6 +107,7 @@ export function LearnedList() {
               </li>
             ))}
           </ul>
+          {err && <p className="error" style={{ margin: "6px 0 0" }}>{err}</p>}
           <button type="button" className="link" style={{ marginTop: 6 }} onClick={() => remove("all")}>Forget all</button>
         </>
       )}

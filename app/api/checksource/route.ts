@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import type Anthropic from "@anthropic-ai/sdk";
 import { cleanPrefs, factStyleText } from "@/lib/prefs";
+import { learnedText } from "@/lib/learn";
 import { SMART_MODEL, clip, costOf, errorResponse, getClient, isDemo } from "@/lib/server";
 import { allow } from "@/lib/guard";
 import { addCost, consume, refund } from "@/lib/store";
@@ -172,7 +173,7 @@ export async function POST(req: Request) {
         betas: ["server-side-fallback-2026-07-01"],
         fallbacks: "default",
         output_config: { effort: "low" },
-        system: [SYSTEM, `Today is ${new Date().toDateString()}.`, factStyleText(prefs)].filter(Boolean).join("\n"),
+        system: [SYSTEM, `Today is ${new Date().toDateString()}.`, factStyleText(prefs, await learnedText(who.uid))].filter(Boolean).join("\n"),
         tools,
         messages,
       });
