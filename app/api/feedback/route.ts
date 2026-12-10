@@ -14,10 +14,11 @@ export async function POST(req: Request) {
   if (who instanceof NextResponse) return who;
   const b = await req.json().catch(() => ({}));
   const kind = oneOf(KINDS, b.kind);
-  const vote = b.vote === "reason" ? "reason" : oneOf(VOTES, b.vote);
+  const vote = b.vote === "reason" ? "reason" : b.vote === "note" ? "note" : oneOf(VOTES, b.vote);
   const reason = oneOf(REASONS, b.reason);
   const text = clip(b.text, 600);
-  if (!kind || !vote || !text || (vote === "reason" && !reason)) {
+  const note = clip(b.note, 1000);
+  if (!kind || !vote || !text || (vote === "reason" && !reason) || (vote === "note" && !note)) {
     return NextResponse.json({ ok: false, error: "Bad feedback." }, { status: 400 });
   }
   const e: FeedbackEvent = {
@@ -25,6 +26,7 @@ export async function POST(req: Request) {
     kind,
     vote,
     reason: reason ?? undefined,
+    note: vote === "note" ? note : undefined,
     text,
     label: clip(b.label, 40) || undefined,
     topic: clip(b.topic, 120) || undefined,
