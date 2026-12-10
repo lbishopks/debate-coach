@@ -5,6 +5,7 @@ import { type FbKind, Vote, useFeedbackOn, useSendFeedback } from "@/components/
 import { PinButton, usePin } from "@/components/Pins";
 import type { SourceCheck } from "@/lib/sourcecheck";
 import { AdjustButton, AdjustChips, useAdjustable } from "@/components/Adjust";
+import { ProofIcon, ProofPanel, useProof } from "@/components/Proof";
 
 export type Fact = { claim: string; verdict: string; key?: string; date?: string; why: string; sources: { title: string; url: string; age?: string }[]; src?: SourceCheck; url?: string };
 
@@ -50,12 +51,13 @@ export function CopyCard({ kind, text: original, small, best, alt, forceCopied, 
   const [done, setDone] = useState(false);
   const adj = useAdjustable(original);
   const text = adj.current;
+  const proof = useProof(text, "back");
   const copied = done || forceCopied;
   const voting = useFeedbackOn();
   const pinning = usePin(text) !== null;
   const send = useSendFeedback();
   return (
-    <div className={`cb-wrap ${voting ? "has-vote" : ""} ${pinning ? "has-pin" : ""} ${adj.on ? "has-adj" : ""}`}>
+    <div className={`cb-wrap ${voting ? "has-vote" : ""} ${pinning ? "has-pin" : ""} ${adj.on ? "has-adj" : ""} ${proof.on ? "has-proof" : ""}`}>
     <button
       className={`cb ${copied ? "copied" : ""} ${small ? "small" : ""} ${best ? "best" : ""} ${alt ? "alt" : ""}`}
       onClick={async () => {
@@ -73,11 +75,13 @@ export function CopyCard({ kind, text: original, small, best, alt, forceCopied, 
       {adj.adjusted && <div className="adj-tag">✎ {adj.how}</div>}
     </button>
     <span className="card-actions">
+      {proof.on && <ProofIcon p={proof} />}
       {adj.on && <AdjustButton open={adj.open} onClick={adj.toggle} />}
       <PinButton text={text} kind={label ?? kind} />
       <Vote kind={fb} text={plain(text)} label={label ?? kind} />
     </span>
     {adj.open && <AdjustChips text={text} onDone={adj.push} onUndo={adj.adjusted ? adj.undo : undefined} />}
+    <ProofPanel p={proof} mode="back" />
     </div>
   );
 }

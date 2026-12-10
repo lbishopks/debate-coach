@@ -9,6 +9,7 @@ import { SourceCheckButton, looksLikeUrl, type SourceInput } from "@/components/
 import { CopyCard, FactResult, Rich, ScorecardView, type ScorecardData, Sheet, SheetExport, copyText, plain, type Fact } from "@/components/Cards";
 import { FeedbackProvider, Vote } from "@/components/Feedback";
 import { AdjustButton, AdjustChips, AdjustProvider } from "@/components/Adjust";
+import { Proof, ProofProvider } from "@/components/Proof";
 import { BigAnswer, CHANNEL, type BigState, liveParse } from "@/components/BigAnswer";
 import { type Pin, PinButton, PinProvider, PinnedStrip } from "@/components/Pins";
 import { Landing } from "@/components/Landing";
@@ -1505,6 +1506,7 @@ export default function Home() {
   const fbCtx = { topic, tone: prefs.tone, style: prefs.style };
   // Context for "Adjust it" (rewrite an answer shorter, harsher, funnier, or the user's own way).
   const adjCtx = { topic, side, prefs, onUpgrade: () => showPlans("Changing answers is part of live help on Mid and Premium.") };
+  const proofCtx = { topic, onUsed: refreshMe, onUpgrade: () => showPlans("Proof with real sources uses your fact checks. Get more on Mid and Premium.") };
 
   // ================= SCREENS =================
 
@@ -1869,9 +1871,9 @@ export default function Home() {
 
   if (screen === "ask") {
     return (
-      <FeedbackProvider value={fbCtx}><AdjustProvider value={adjCtx}>
+      <FeedbackProvider value={fbCtx}><AdjustProvider value={adjCtx}><ProofProvider value={proofCtx}>
         <AskChat topic={topic} setTopic={setTopic} prefs={prefs} onBack={() => setScreen("setup")} onUsed={refreshMe} onUpgrade={() => showPlans()} usage={usageLine} />
-      </AdjustProvider></FeedbackProvider>
+      </ProofProvider></AdjustProvider></FeedbackProvider>
     );
   }
 
@@ -2104,7 +2106,7 @@ export default function Home() {
   const heardName = (sp?: number) => (sp === undefined ? "Heard" : mine === null ? `Speaker ${sp + 1}` : sp === mine ? "You" : `Opponent ${sp + 1}`);
   const coachCard = (b: Batch, newest: boolean) => (
     <div className="cl-coach">
-      {b.claim && <div className="cl-claim"><span>They said</span> {b.claim}</div>}
+      {b.claim && <div className="cl-claim proof-host"><span>They said</span> {b.claim} <Proof text={b.claim} mode="refute" /></div>}
       {b.kill_shot && <CopyCard kind="Say this now" text={b.kill_shot} best={newest} small={!newest} badge="🎯 KILL SHOT" label="Kill shot" onUse={(t) => markUsed(t, "Kill shot")} />}
       {b.contradiction && (
         <div className="alert contra">
@@ -2136,7 +2138,7 @@ export default function Home() {
   );
 
   return (
-    <FeedbackProvider value={fbCtx}><AdjustProvider value={adjCtx}>
+    <FeedbackProvider value={fbCtx}><AdjustProvider value={adjCtx}><ProofProvider value={proofCtx}>
     <PinProvider value={pinCtx}>
     {howOpen && <HowItWorks overlay doneLabel="Back to my debate" onDone={() => setHowOpen(false)} />}
     <div className="cl-wrap" onClickCapture={() => { if (dgAvailable) warmAudio(); }} onTouchEndCapture={() => { if (dgAvailable) warmAudio(); }}>
@@ -2352,15 +2354,17 @@ export default function Home() {
         {chat.map((c, i) => {
           if (c.type === "heard")
             return (
-              <div key={`h${c.t}`} className={`cl-msg heard ${c.sp !== undefined && c.sp === mine ? "mine" : ""}`}>
+              <div key={`h${c.t}`} className={`cl-msg heard proof-host ${c.sp !== undefined && c.sp === mine ? "mine" : ""}`}>
                 <span className="who">🗣 They said back</span>
                 {c.text}
+                <Proof text={c.text} mode={c.sp !== undefined && c.sp === mine ? "back" : "refute"} />
               </div>
             );
           if (c.type === "you")
             return (
-              <div key={`y${c.t}`} className="cl-msg you">
+              <div key={`y${c.t}`} className="cl-msg you proof-host">
                 {c.kind === "argument" ? "💪 " : ""}{c.text}
+                {c.kind === "argument" && <Proof text={c.text} mode="back" />}
               </div>
             );
           if (c.type === "used")
@@ -2377,6 +2381,7 @@ export default function Home() {
               <div key={`a${a.id}`} className="cl-msg ai ask-adj">
                 {askCard(a)}
                 {a.how && <div className="adj-tag">✎ {a.how}</div>}
+                <div className="proof-host"><Proof text={a.answer} mode="back" /></div>
                 <AdjustButton open={adjAsk === a.id} onClick={() => setAdjAsk(adjAsk === a.id ? 0 : a.id)} />
                 {adjAsk === a.id && (
                   <AdjustChips
@@ -2423,7 +2428,7 @@ export default function Home() {
                 ))}
               </div>
             )}
-            <p className="tf-they"><span>They said</span> {card.they}</p>
+            <div className="tf-they proof-host"><span>They said</span> {card.they} <Proof text={card.they} mode="refute" /></div>
             {card.err ? (
               <div className="error">{card.err} <button className="link" onClick={() => rebut(card.they)}>Try again</button></div>
             ) : (
@@ -2436,6 +2441,7 @@ export default function Home() {
                 )}
               </button>
             )}
+            {card.kill && !card.streaming && !card.err && <div className="proof-host tf-proof"><Proof key={card.id} text={card.kill} mode="back" /></div>}
             {card.kill && !card.streaming && !card.err && (
               <AdjustChips
                 key={card.id}
@@ -2571,6 +2577,6 @@ export default function Home() {
       </footer>
     </div>
     </PinProvider>
-    </AdjustProvider></FeedbackProvider>
+    </ProofProvider></AdjustProvider></FeedbackProvider>
   );
 }
