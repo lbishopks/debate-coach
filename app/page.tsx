@@ -2444,6 +2444,9 @@ export default function Home() {
                 onDone={(t, how) => {
                   updateCard(card.id, { kill: t, how, prev: [...(card.prev ?? []), { kill: card.kill, how: card.how ?? "" }] });
                   if (card.from !== "playbook") rememberArg(card.they, t, card.corner ?? "");
+                  // Keep the saved debate in step, so history shows the wording they chose.
+                  const saved = debateRef.current?.asks?.findLast((x) => x.answer === card.kill);
+                  if (saved) { saved.answer = t; saveHistory(); }
                 }}
                 onUndo={card.prev?.length ? () => { const p = card.prev!; const last = p[p.length - 1]; updateCard(card.id, { kill: last.kill, how: last.how || undefined, prev: p.slice(0, -1) }); } : undefined}
               />
