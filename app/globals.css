@@ -691,3 +691,30 @@ textarea.beliefs { min-height: 70px; }
 .chat-subject { display: flex; align-items: center; justify-content: space-between; gap: 10px; background: var(--panel); border: 1px solid var(--accent2); border-radius: 12px; padding: 8px 12px; margin-bottom: 10px; font-size: 15px; }
 .chat-subject-row { display: flex; gap: 8px; }
 .chat-subject-row input { flex: 1; min-width: 0; font-size: 16px; }
+
+/* ---- "Adjust it": one-tap rewrites (shorter, harsher, funnier, my way) ---- */
+.adj { margin-top: 6px; }
+.adj-row { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 2px 0 4px; -webkit-overflow-scrolling: touch; }
+.adj-row::-webkit-scrollbar { display: none; }
+.adj-chip { flex: none; padding: 9px 13px; border-radius: 99px; border: 1px solid var(--line); background: var(--panel2); font-size: 14px; font-weight: 600;
+  cursor: pointer; white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+.adj-chip:disabled { opacity: .45; }
+.adj-chip.busy { border-color: var(--accent2); color: var(--accent2); }
+.adj-chip.undo { border-color: rgba(245,177,61,.6); color: var(--warn); }
+.adj-chip.mine { border-color: rgba(37,208,196,.45); }
+.adj-chip.type { border-style: dashed; }
+.adj-form { display: flex; gap: 6px; align-items: center; margin-top: 6px; }
+.adj-form input { padding: 10px 12px; }
+.adj-err { color: var(--bad); font-size: 13px; margin-top: 4px; }
+.adj-tag { font-size: 11px; font-weight: 700; color: var(--accent2); margin-top: 6px; }
+.adj-how { font-style: normal; color: var(--warn); }
+.adj-btn { width: 38px; height: 34px; border-radius: 10px; border: 1px solid transparent; background: transparent; font-size: 16px; cursor: pointer; padding: 0; opacity: .75; }
+.adj-btn.on { opacity: 1; background: rgba(37,208,196,.15); border-color: rgba(37,208,196,.5); }
+.cb-wrap.has-adj .cb .tap { right: 52px; }
+.cb-wrap.has-adj.has-vote .cb .tap { right: 178px; }
+.cb-wrap.has-adj.has-pin:not(.has-vote) .cb .tap { right: 92px; }
+.cb-wrap.has-adj.has-pin.has-vote .cb .tap { right: 216px; }
+.ask-adj { position: relative; }
+.ask-adj > .adj-btn { position: absolute; top: 4px; right: 4px; }
+.ask-adj .ask-body .tap { right: 44px; }
+@media (min-width: 700px) { .adj-row { flex-wrap: wrap; overflow: visible; } }

@@ -16,6 +16,7 @@ export const SYNCED: Record<string, number> = {
   "dc.howto": 4, // seen How it works
   "dc.tips": 2000, // one-time tips already shown
   "dc.seenDemo": 4, // seen the demo
+  "dc.myAdjust": 1000, // own "adjust it my way" instructions
 };
 
 /** Keeps only known keys with string values under their size limit. Never trust the browser. */

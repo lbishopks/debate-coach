@@ -8,7 +8,7 @@ export const LOG_DAYS = Number(process.env.LOG_RETENTION_DAYS) || 90;
 const KEEP_MS = LOG_DAYS * 86_400_000;
 const MAX = 8000; // characters kept per input or output
 
-export type LogKind = "comebacks" | "ask" | "factcheck" | "prep" | "playbook" | "scorecard" | "checksource";
+export type LogKind = "comebacks" | "ask" | "factcheck" | "prep" | "playbook" | "scorecard" | "checksource" | "adjust";
 export type LogEntry = { id: string; uid: string; t: number; kind: LogKind; input: string; output: string };
 
 const entryKey = (uid: string, id: string) => `al:e:${uid}:${id}`;
