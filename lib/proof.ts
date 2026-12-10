@@ -102,10 +102,17 @@ export function parseProof(content: Anthropic.Beta.Messages.BetaContentBlock[], 
     for (const x of sources) used.add(x.url);
     return { claim: get("CLAIM"), verdict, says, sources: sources.slice(0, 3) };
   });
-  // Still nothing for a claim: give it the best search results not used yet, so there is always a link to check.
+  // Still nothing for a claim: give it the unused search results that share the most words with it.
   for (const c of claims) {
     if (c.sources.length) continue;
-    for (const r of [...found.values()].filter((r) => !used.has(r.url)).slice(0, 2)) {
+    const said = new Set(words(`${c.claim} ${c.says}`));
+    const ranked = [...found.values()]
+      .filter((r) => !used.has(r.url))
+      .map((r) => ({ r, n: words(`${r.title} ${publisherOf(r.url)}`).filter((w) => said.has(w)).length }))
+      .filter((x) => x.n >= 2)
+      .sort((a, b) => b.n - a.n)
+      .map((x) => x.r);
+    for (const r of ranked.slice(0, 2)) {
       used.add(r.url);
       c.sources.push({ url: r.url, title: r.title, publisher: publisherOf(r.url), age: r.age });
     }
