@@ -110,12 +110,62 @@ export function cleanDebate(raw: unknown): Debate | null {
       };
     }),
   };
+  const url = (v: unknown) => (/^https?:\/\//.test(String(v)) ? clip(v, 500) : "");
+  const subjects = arr(r.subjects).slice(-40).map((x) => {
+    const s = obj(x);
+    return { t: num(s.t), topic: clip(s.topic, 200), side: clip(s.side, 120) || undefined };
+  }).filter((s) => s.topic);
+  if (subjects.length) d.subjects = subjects;
+  const proofs = arr(r.proofs).slice(-60).map((x) => {
+    const p = obj(x);
+    return {
+      t: num(p.t),
+      mode: p.mode === "refute" ? ("refute" as const) : ("back" as const),
+      text: clip(p.text, 1200),
+      subject: clip(p.subject, 200) || undefined,
+      claims: arr(p.claims).slice(0, 3).map((y) => {
+        const c = obj(y);
+        return {
+          claim: clip(c.claim, 400),
+          verdict: clip(c.verdict, 20),
+          says: clip(c.says, 600),
+          sources: arr(c.sources).slice(0, 3).map((z) => {
+            const s = obj(z);
+            return { url: url(s.url), title: clip(s.title, 200), publisher: clip(s.publisher, 100), age: clip(s.age, 40) || undefined, quote: clip(s.quote, 300) || undefined };
+          }).filter((s) => s.url),
+        };
+      }),
+    };
+  }).filter((p) => p.text && p.claims.length);
+  if (proofs.length) d.proofs = proofs;
+  const chats = arr(r.chats).slice(-30).map((x) => {
+    const c = obj(x);
+    const about = obj(c.about);
+    return {
+      t: num(c.t),
+      id: clip(c.id, 40),
+      about: { text: clip(about.text, 1200), label: clip(about.label, 60) },
+      subject: clip(c.subject, 200) || undefined,
+      turns: arr(c.turns).slice(-20).map((y) => {
+        const u = obj(y);
+        return {
+          q: clip(u.q, 600),
+          a: clip(u.a, 4000),
+          sources: arr(u.sources).slice(0, 5).map((z) => {
+            const s = obj(z);
+            return { title: clip(s.title, 200), url: url(s.url) };
+          }).filter((s) => s.url),
+        };
+      }).filter((u) => u.q && u.a),
+    };
+  }).filter((c) => c.turns.length);
+  if (chats.length) d.chats = chats;
   const sc = obj(r.scorecard);
   if (typeof sc.grade === "string" && sc.grade) {
     const list = (v: unknown) => arr(v).slice(0, 3).map((x) => clip(x, 300)).filter(Boolean);
     d.scorecard = { grade: clip(sc.grade, 3), verdict: clip(sc.verdict, 300), worked: list(sc.worked), missed: list(sc.missed), next_time: list(sc.next_time) };
   }
-  if (!d.lines.length && !d.comebacks.length && !d.facts.length && !d.prep && !d.asks?.length) return null;
+  if (!d.lines.length && !d.comebacks.length && !d.facts.length && !d.prep && !d.asks?.length && !d.proofs?.length && !d.chats?.length) return null;
   return d;
 }
 
@@ -174,6 +224,9 @@ function haystack(d: Debate) {
     ...d.lines.map((l) => l.text),
     ...d.comebacks.flatMap((b) => [b.claim ?? "", ...b.items.map((c) => c.text)]),
     ...d.facts.flatMap((f) => [f.claim, f.verdict, f.key ?? "", f.why]),
+    ...(d.subjects ?? []).map((s) => s.topic),
+    ...(d.proofs ?? []).flatMap((p) => [p.text, ...p.claims.flatMap((c) => [c.claim, c.says, ...c.sources.map((s) => s.publisher)])]),
+    ...(d.chats ?? []).flatMap((c) => [c.about.text, ...c.turns.flatMap((u) => [u.q, u.a])]),
     d.notes ?? "",
     d.prep ?? "",
     ...(d.pins ?? []),

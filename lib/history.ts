@@ -30,6 +30,28 @@ export type HistAsk = {
   sources: { title: string; url: string }[];
 };
 
+/** 📎 References / 🔍 Prove it wrong results found during the debate. */
+export type HistProofSource = { url: string; title: string; publisher: string; age?: string; quote?: string };
+export type HistProof = {
+  t: number;
+  mode: "back" | "refute";
+  text: string; // what the sources were found for
+  subject?: string;
+  claims: { claim: string; verdict: string; says: string; sources: HistProofSource[] }[];
+};
+
+/** A "💬 Ask about this" chat opened during the debate. */
+export type HistChat = {
+  t: number;
+  id: string;
+  about: { text: string; label: string };
+  subject?: string;
+  turns: { q: string; a: string; sources: { title: string; url: string }[] }[];
+};
+
+/** When the debate moved to each subject (the first entry is where it started). */
+export type HistSubject = { t: number; topic: string; side?: string };
+
 /** The AI's review of a live debate, made when it ends. */
 export type HistScorecard = { grade: string; verdict: string; worked: string[]; missed: string[]; next_time: string[] };
 
@@ -49,7 +71,17 @@ export type Debate = {
   pins?: string[]; // arguments pinned during the debate
   asks?: HistAsk[]; // questions and arguments typed during the debate
   scorecard?: HistScorecard; // post-debate review
+  subjects?: HistSubject[]; // every subject this debate covered, in order
+  proofs?: HistProof[];
+  chats?: HistChat[];
 };
+
+/** The subject in play at time t (from the debate's subject timeline). */
+export function subjectAt(d: Debate, t: number): string {
+  let s = d.subjects?.[0]?.topic ?? d.topic;
+  for (const x of d.subjects ?? []) if (x.t <= t) s = x.topic;
+  return s;
+}
 
 export const MAX_LINES = 1500;
 export const MAX_BATCHES = 300;
@@ -68,6 +100,7 @@ export type DebateSummary = {
   lines: number;
   comebacks: number;
   facts: number;
+  subjects?: string[]; // when the debate covered more than one subject
   snippet?: string; // search results: the words around the match
 };
 
@@ -82,6 +115,7 @@ export function summarize(d: Debate): DebateSummary {
     lines: d.lines.length,
     comebacks: d.comebacks.reduce((n, b) => n + b.items.length, 0),
     facts: d.facts.length,
+    ...(d.subjects && d.subjects.length > 1 ? { subjects: d.subjects.map((s) => s.topic) } : {}),
   };
 }
 
@@ -131,7 +165,7 @@ function flush(keepalive = false) {
  * now=true when the session ends or the tab closes. Sessions with nothing in them are not saved.
  */
 export function saveDebate(d: Debate, now = false) {
-  if (!d.lines.length && !d.comebacks.length && !d.facts.length && !d.prep && !d.asks?.length) return;
+  if (!d.lines.length && !d.comebacks.length && !d.facts.length && !d.prep && !d.asks?.length && !d.proofs?.length && !d.chats?.length) return;
   pending.set(d.id, { ...d, lines: d.lines.slice(-MAX_LINES), comebacks: d.comebacks.slice(-MAX_BATCHES), facts: d.facts.slice(-MAX_FACTS) });
   if (now) flush(true);
   else if (!timer) timer = setTimeout(() => flush(), SAVE_EVERY_MS);
@@ -236,6 +270,27 @@ export function debateAsText(d: Debate) {
   if (d.pins?.length) {
     out.push("", "PINNED");
     for (const p of d.pins) out.push(`- ${p.replace(/\*\*/g, "")}`);
+  }
+  if (d.subjects && d.subjects.length > 1) out.splice(1, 0, `Subjects: ${d.subjects.map((s) => s.topic).join(" → ")}`);
+  if (d.proofs?.length) {
+    out.push("", "REFERENCES");
+    for (const p of d.proofs) {
+      out.push(`${p.mode === "back" ? "References for" : "Proving wrong"}: ${p.text}`);
+      for (const c of p.claims) {
+        out.push(`- ${c.verdict}: ${c.claim}`, `  ${c.says}`);
+        for (const s of c.sources) out.push(`  ${s.publisher}${s.age ? ` (${s.age})` : ""}: ${s.url}`);
+      }
+    }
+  }
+  if (d.chats?.length) {
+    out.push("", "ASK ABOUT THIS");
+    for (const c of d.chats) {
+      out.push(`About (${c.about.label}): ${c.about.text}`);
+      for (const x of c.turns) {
+        out.push(`Q: ${x.q}`, `  ${x.a.replace(/\*\*/g, "")}`);
+        for (const s of x.sources) out.push(`  ${s.title} ${s.url}`);
+      }
+    }
   }
   if (d.facts.length) {
     out.push("", "FACT CHECKS");
