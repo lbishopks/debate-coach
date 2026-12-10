@@ -110,7 +110,7 @@ function SubjectSection({ g, many, live }: { g: Group; many: boolean; live: bool
           {g.facts.map((f, i) => <div key={i} className="hist-fact"><FactResult fact={f} /></div>)}
         </div>
       )}
-      {live && (
+      {live && (nComebacks > 0 || !many) && (
         <div className="card">
           <h2>Comebacks ({nComebacks})</h2>
           {g.comebacks.length === 0 && <p className="hint">No comebacks{many ? " on this subject" : " in this debate"}.</p>}
