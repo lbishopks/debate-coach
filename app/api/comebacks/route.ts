@@ -3,6 +3,7 @@ import { logAi } from "@/lib/audit";
 import { z } from "zod";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { cleanPrefs, comebackStyleText } from "@/lib/prefs";
+import { learnedText } from "@/lib/learn";
 import { LIVE_MODEL, clip, costOf, errorResponse, getClient, isDemo } from "@/lib/server";
 import { allow } from "@/lib/guard";
 import { addCost } from "@/lib/store";
@@ -97,11 +98,12 @@ export async function POST(req: Request) {
   }
 
   try {
+    const learned = await learnedText(who.uid);
     const res = await getClient().messages.parse({
       model: LIVE_MODEL,
       max_tokens: 2000,
       output_config: { effort: "low", format: zodOutputFormat(Comebacks) },
-      system: `${SYSTEM}${newSubject ? `\n\n${NEW_SUBJECT}` : ""}\n\nThe debater's style preferences (these override the length and mix rules above):\n${comebackStyleText(prefs)}`,
+      system: `${SYSTEM}${newSubject ? `\n\n${NEW_SUBJECT}` : ""}\n\nThe debater's style preferences (these override the length and mix rules above):\n${comebackStyleText(prefs, learned)}`,
       messages: [
         {
           role: "user",

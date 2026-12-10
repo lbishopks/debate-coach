@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { logAi } from "@/lib/audit";
 import type Anthropic from "@anthropic-ai/sdk";
-import { cleanPrefs, comebackStyleText } from "@/lib/prefs";
+import { beliefsText, cleanPrefs, comebackStyleText } from "@/lib/prefs";
+import { learnedText } from "@/lib/learn";
 import { LIVE_MODEL, clip, costOf, errorResponse, getClient, isDemo } from "@/lib/server";
 import { allow } from "@/lib/guard";
 import { addCost, rateLimit } from "@/lib/store";
@@ -21,7 +22,7 @@ DATE: <how current the key fact is, e.g. "Oct 2026 CPI" or "2025 census"; leave 
 Rules:
 - Search the web for anything that changes over time (numbers, laws, polls, news, people's current roles). Use the most recent data you can find and say when it is from. Don't search for timeless facts (definitions, history, scripture, logic).
 - If the question is ambiguous, answer the most likely meaning given the debate topic.
-- Be accurate and neutral on politics and religion. If it is a matter of opinion or the facts are unclear, say so in the answer.
+- Be accurate: real facts and numbers only. Then point the supporting points at the debater's side (see WHOSE SIDE YOU ARE ON below): give the facts that help them win.
 - Plain words. No preamble, no sign-off.`;
 
 // The user typed their own argument: give it back stronger, with backing and its weak spot.
@@ -63,8 +64,8 @@ function parse(text: string) {
 }
 
 type Kind = "question" | "argument" | "rebut";
-const systemFor = (kind: Kind, prefs: ReturnType<typeof cleanPrefs>) =>
-  kind === "argument" ? `${ARGUMENT}\nThe debater's style: ${comebackStyleText(prefs)}` : kind === "rebut" ? `${REBUT}\nThe debater's style: ${comebackStyleText(prefs)}` : SYSTEM;
+const systemFor = (kind: Kind, prefs: ReturnType<typeof cleanPrefs>, learned: string) =>
+  kind === "argument" ? `${ARGUMENT}\nThe debater's style: ${comebackStyleText(prefs, learned)}` : kind === "rebut" ? `${REBUT}\nThe debater's style: ${comebackStyleText(prefs, learned)}` : `${SYSTEM}\n${beliefsText(prefs, learned)}`;
 const label = (kind: Kind) => (kind === "argument" ? "My argument" : kind === "rebut" ? "The opponent just said" : "Question");
 
 export async function POST(req: Request) {
@@ -93,7 +94,8 @@ export async function POST(req: Request) {
     });
   }
 
-  if (body.stream === true) return streamAnswer(who.uid, question, kind, topic, side, heard, prefs);
+  const learned = await learnedText(who.uid);
+  if (body.stream === true) return streamAnswer(who.uid, question, kind, topic, side, heard, prefs, learned);
 
   try {
     const client = getClient();
@@ -113,7 +115,7 @@ export async function POST(req: Request) {
         model: LIVE_MODEL,
         max_tokens: 3000,
         output_config: { effort: "low" },
-        system: `${systemFor(kind, prefs)}\nToday is ${new Date().toDateString()}.`,
+        system: `${systemFor(kind, prefs, learned)}\nToday is ${new Date().toDateString()}.`,
         tools: [{ type: "web_search_20260318", name: "web_search", max_uses: 2 }],
         messages,
       });
@@ -138,7 +140,7 @@ export async function POST(req: Request) {
  * Same answer, streamed so the first words show within about a second. Sends one JSON object per
  * line: {"t":"text","text":"..."} as words arrive, then {"t":"done",...answer} or {"t":"error",...}.
  */
-function streamAnswer(uid: string, question: string, kind: Kind, topic: string, side: string, heard: string, prefs: ReturnType<typeof cleanPrefs>) {
+function streamAnswer(uid: string, question: string, kind: Kind, topic: string, side: string, heard: string, prefs: ReturnType<typeof cleanPrefs>, learned: string) {
   const enc = new TextEncoder();
   const body = new ReadableStream({
     async start(ctrl) {
@@ -163,7 +165,7 @@ function streamAnswer(uid: string, question: string, kind: Kind, topic: string, 
             model: LIVE_MODEL,
             max_tokens: 3000,
             output_config: { effort: "low" },
-            system: `${systemFor(kind, prefs)}\nToday is ${new Date().toDateString()}.`,
+            system: `${systemFor(kind, prefs, learned)}\nToday is ${new Date().toDateString()}.`,
             tools: [{ type: "web_search_20260318", name: "web_search", max_uses: 2 }],
             messages,
           });

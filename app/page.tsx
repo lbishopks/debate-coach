@@ -8,6 +8,7 @@ import Link from "next/link";
 import { SourceCheckButton, looksLikeUrl, type SourceInput } from "@/components/SourceCheck";
 import { CopyCard, FactResult, Rich, ScorecardView, type ScorecardData, Sheet, SheetExport, copyText, plain, type Fact } from "@/components/Cards";
 import { FeedbackProvider, Vote } from "@/components/Feedback";
+import { Agree, LearnedList } from "@/components/Agree";
 import { AdjustButton, AdjustChips, AdjustProvider } from "@/components/Adjust";
 import { Proof, ProofProvider } from "@/components/Proof";
 import { AskAboutButton, AskAboutProvider, type AskAboutItem } from "@/components/AskAbout";
@@ -1541,7 +1542,7 @@ export default function Home() {
         if (i >= 0) list[i] = { ...rec, subject: list[i].subject };
         else list.push(rec);
         saveHistory();
-      } : undefined} topic={topic} setTopic={setTopic} prefs={prefs} onBack={() => setAboutItem(null)} onUsed={refreshMe} onUpgrade={() => { setAboutItem(null); showPlans(); }} usage={usageLine} />
+      } : undefined} topic={topic} side={side} setTopic={setTopic} prefs={prefs} onBack={() => setAboutItem(null)} onUsed={refreshMe} onUpgrade={() => { setAboutItem(null); showPlans(); }} usage={usageLine} />
     </div>
   );
   const proofCtx = {
@@ -1890,9 +1891,10 @@ export default function Home() {
               placeholder="e.g. Pro-life Christian, small government, strong on the border. Or your faith and the values you care about most."
             />
             <p className="hint" style={{ margin: "4px 0 0" }}>
-              Every comeback, ready answer, talking point and prep sheet argues from this. Fact checks stay neutral. {prefs.beliefs.length}/{BELIEFS_MAX}
+              Every answer argues firmly for your side: comebacks, ready answers, talking points, chat and prep sheets. Fact check verdicts stay honest. {prefs.beliefs.length}/{BELIEFS_MAX}
             </p>
           </div>
+          {me && <LearnedList />}
           <Group label="Tone" options={TONES} value={prefs.tone} help={TONE_HELP} best="Sharp" onPick={(tone) => setPref({ tone })} />
           <Group label="Comeback length" options={LENGTHS} value={prefs.length} best="Short" onPick={(length) => setPref({ length })} />
           <Group label="Style" options={STYLES} value={prefs.style} help={STYLE_HELP} best="Mix" onPick={(style) => setPref({ style })} />
@@ -1923,7 +1925,7 @@ export default function Home() {
   if (screen === "ask") {
     return (
       <FeedbackProvider value={fbCtx}><AdjustProvider value={adjCtx}><ProofProvider value={proofCtx}>
-        <AskChat topic={topic} setTopic={setTopic} prefs={prefs} onBack={() => setScreen("setup")} onUsed={refreshMe} onUpgrade={() => showPlans()} usage={usageLine} />
+        <AskChat topic={topic} side={side} setTopic={setTopic} prefs={prefs} onBack={() => setScreen("setup")} onUsed={refreshMe} onUpgrade={() => showPlans()} usage={usageLine} />
       </ProofProvider></AdjustProvider></FeedbackProvider>
     );
   }
@@ -2494,6 +2496,7 @@ export default function Home() {
               </button>
             )}
             {card.kill && !card.streaming && !card.err && <div className="proof-host tf-proof"><Proof key={card.id} text={card.kill} mode="back" /><AskAboutButton text={card.kill} label="Say this" pill /></div>}
+            {card.kill && !card.streaming && !card.err && <Agree key={`${card.id}:${card.kill}`} text={plain(card.kill)} />}
             {card.kill && !card.streaming && !card.err && (
               <AdjustChips
                 key={card.id}

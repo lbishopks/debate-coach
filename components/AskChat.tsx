@@ -10,13 +10,15 @@ import type { Source } from "@/lib/sources";
 import { type Debate, newDebateId, saveDebate } from "@/lib/history";
 import type { Prefs } from "@/lib/prefs";
 import { WriteFeedback } from "@/components/Feedback";
+import { Agree } from "@/components/Agree";
 
 export type ChatTurn = { t: number; q: string; a: string; sources: Source[]; status?: "thinking" | "searching" | "streaming" | "error"; error?: string };
 
 const STORE = "dc.chat";
 const examples = (topic: string) => [
   `Key facts and numbers on ${topic}?`,
-  `Strongest arguments on both sides of ${topic}?`,
+  `Strongest arguments for my side on ${topic}?`,
+  `What will they say against me on ${topic}, and how do I answer?`,
   `What does the latest research say about ${topic}?`,
   `Common myths about ${topic}?`,
 ];
@@ -55,8 +57,10 @@ function Answer({ text }: { text: string }) {
   );
 }
 
-export function AskChat({ topic, setTopic, prefs, onBack, onUsed, onUpgrade, usage, about, onSaved }: {
+export function AskChat({ topic, side = "", setTopic, prefs, onBack, onUsed, onUpgrade, usage, about, onSaved }: {
   topic: string;
+  /** The user's side in this debate, so answers argue for it. */
+  side?: string;
   setTopic: (t: string) => void;
   prefs: Prefs;
   onBack: () => void;
@@ -147,7 +151,7 @@ export function AskChat({ topic, setTopic, prefs, onBack, onUsed, onUpgrade, usa
       const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question: withAbout(about, question), history, topic, prefs }),
+        body: JSON.stringify({ question: withAbout(about, question), history, topic, side, prefs }),
       });
       let final: { answer: string; sources: Source[] } | null = null;
       if (!res.ok || !res.body || (res.headers.get("content-type") ?? "").includes("application/json")) {
@@ -279,6 +283,7 @@ export function AskChat({ topic, setTopic, prefs, onBack, onUsed, onUpgrade, usa
                   )}
                   {x.a && <Answer text={x.a} />}
                   {x.status === "searching" && x.a && <p className="thinking"><span className="dot live" /> Searching the web…</p>}
+                  {!x.status && <Agree text={plain(x.a).slice(0, 600)} wide />}
                   {!x.status && (
                     <div className="chat-meta">
                       <button className="btn small" onClick={() => copy(x)}>{copied === x.t ? "Copied ✓" : "Copy"}</button>
