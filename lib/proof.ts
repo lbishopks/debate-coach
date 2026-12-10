@@ -42,19 +42,31 @@ const clean = (s: string) => s.replace(/\s+/g, " ").trim();
  * (taken from the web search results, so the links are real, never typed in by the AI).
  */
 export function parseProof(content: Anthropic.Beta.Messages.BetaContentBlock[], mode: ProofMode): ProofResult {
-  const ages = new Map<string, string>();
-  for (const b of content) {
-    if (b.type === "web_search_tool_result" && Array.isArray(b.content)) {
-      for (const r of b.content) if (r.page_age) ages.set(r.url, r.page_age);
+  // Every page the searches returned, wherever it sits in the answer (plain search results, or
+  // results the AI filtered with code). Only these real pages are ever shown as sources.
+  const found = new Map<string, { url: string; title: string; age?: string }>();
+  const walk = (v: unknown, depth: number) => {
+    if (!v || typeof v !== "object" || depth > 6) return;
+    if (Array.isArray(v)) return v.forEach((x) => walk(x, depth + 1));
+    const o = v as Record<string, unknown>;
+    if (typeof o.url === "string" && /^https?:\/\//.test(o.url) && !found.has(o.url)) {
+      found.set(o.url, { url: o.url, title: typeof o.title === "string" && o.title ? o.title : o.url, age: typeof o.page_age === "string" ? o.page_age : undefined });
     }
-  }
+    for (const k of Object.keys(o)) if (k !== "citations" && typeof o[k] === "object") walk(o[k], depth + 1);
+  };
+  for (const b of content) if (b.type !== "text") walk(b, 0);
+  const ages = new Map<string, string>();
+  for (const r of found.values()) if (r.age) ages.set(r.url, r.age);
   let text = "";
   const cites: { at: number; url: string; title: string; quote: string }[] = [];
   for (const b of content) {
     if (b.type !== "text") continue;
     text += b.text;
-    for (const c of b.citations ?? []) {
-      if (c.type === "web_search_result_location" && c.url) cites.push({ at: text.length, url: c.url, title: c.title || c.url, quote: clean(c.cited_text || "") });
+    for (const c of (b.citations ?? []) as unknown as Record<string, unknown>[]) {
+      const url = typeof c.url === "string" ? c.url : typeof c.source === "string" && /^https?:\/\//.test(c.source) ? c.source : "";
+      if (!url) continue;
+      const title = typeof c.title === "string" && c.title ? c.title : found.get(url)?.title || url;
+      cites.push({ at: text.length, url, title, quote: clean(typeof c.cited_text === "string" ? c.cited_text : "") });
     }
   }
 
@@ -64,6 +76,7 @@ export function parseProof(content: Anthropic.Beta.Messages.BetaContentBlock[], 
   if (!starts.length) return { mode, claims: [], none: none ? clean(none[1]) : "No facts to check in this one." };
 
   const allowed = mode === "back" ? BACK_VERDICTS : REFUTE_VERDICTS;
+  const used = new Set<string>();
   const claims: ProofClaim[] = starts.slice(0, 3).map((s, i) => {
     const end = starts[i + 1] ?? text.length;
     const part = text.slice(s, end);
@@ -83,9 +96,40 @@ export function parseProof(content: Anthropic.Beta.Messages.BetaContentBlock[], 
       }
       sources.push({ url: c.url, title: c.title, publisher: publisherOf(c.url), age: ages.get(c.url), quote: c.quote ? c.quote.slice(0, 280) : undefined });
     }
-    return { claim: get("CLAIM"), verdict, says: get("SAYS").replace(/\*\*/g, ""), sources: sources.slice(0, 3) };
+    const says = get("SAYS").replace(/\*\*/g, "");
+    // No citation for this claim: use the search results it names (e.g. "per Newsweek" -> newsweek.com).
+    if (!sources.length) for (const r of pickByName(found, `${says} ${get("CLAIM")}`, used)) sources.push({ ...r, publisher: publisherOf(r.url) });
+    for (const x of sources) used.add(x.url);
+    return { claim: get("CLAIM"), verdict, says, sources: sources.slice(0, 3) };
   });
+  // Still nothing for a claim: give it the best search results not used yet, so there is always a link to check.
+  for (const c of claims) {
+    if (c.sources.length) continue;
+    for (const r of [...found.values()].filter((r) => !used.has(r.url)).slice(0, 2)) {
+      used.add(r.url);
+      c.sources.push({ url: r.url, title: r.title, publisher: publisherOf(r.url), age: r.age });
+    }
+  }
   return { mode, claims: claims.filter((c) => c.claim) };
+}
+
+const STOP = new Set(["www", "com", "org", "gov", "edu", "net", "news", "the", "and", "for", "with", "from", "that", "this", "law", "html"]);
+const words = (s: string) => s.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2 && !STOP.has(w));
+
+/** Search results whose site or title the line mentions, best match first (at most 2). */
+function pickByName(found: Map<string, { url: string; title: string; age?: string }>, line: string, used: Set<string>) {
+  const said = new Set(words(line));
+  return [...found.values()]
+    .filter((r) => !used.has(r.url))
+    .map((r) => {
+      const site = words(publisherOf(r.url)).filter((w) => said.has(w)).length * 3;
+      const title = words(r.title).filter((w) => said.has(w)).length;
+      return { r, score: site + title };
+    })
+    .filter((x) => x.score >= 3)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 2)
+    .map((x) => x.r);
 }
 
 /** Text to paste in a chat: the line, then each source with its publisher and date. */
