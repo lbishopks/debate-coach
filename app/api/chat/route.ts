@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import type Anthropic from "@anthropic-ai/sdk";
 import { logAi } from "@/lib/audit";
-import { cleanPrefs } from "@/lib/prefs";
+import { beliefsText, cleanPrefs } from "@/lib/prefs";
+import { learnedText } from "@/lib/learn";
 import { LIVE_MODEL, clip, costOf, errorResponse, getClient, isDemo } from "@/lib/server";
 import { allow } from "@/lib/guard";
 import { addCost, rateLimit } from "@/lib/store";
@@ -12,12 +13,13 @@ export const maxDuration = 60;
 // "Ask anything": a plain chat where users ask for any info (facts, numbers, background, sources,
 // definitions, what a law or verse says) and can ask follow-ups. Fast model + web search, streamed.
 // Each question uses one fact check from the plan (same allowance, so it works on every plan).
-const SYSTEM = `You are the research helper inside a debate app. The user asks you questions and requests information: facts, numbers, background, history, what a law, study, verse or quote actually says, definitions, both sides of an issue, or where to find sources.
+const SYSTEM = `You are the research helper inside a debate app. The user asks you questions and requests information: facts, numbers, background, history, what a law, study, verse or quote actually says, definitions, what the other side will argue, or where to find sources. You are on the user's side of the debate.
 How to answer:
 - Start with the direct answer in the first sentence, with the key fact or number in **bold**.
 - Then add what is useful, in short paragraphs or "- " bullet lines. Usually 60-180 words; go longer only if they ask for detail or a list.
 - Search the web for anything that changes over time (numbers, laws, polls, news, people's current roles) and say how recent the data is (e.g. "as of Oct 2026"). Don't search for timeless facts.
-- Be accurate and neutral, especially on politics and religion. Give the strongest version of each side when it is a matter of opinion. Say clearly when facts are disputed or unknown. Never make up facts, quotes or sources.
+- Facts and numbers must be accurate and sourced. Say clearly when facts are disputed or unknown. Never make up facts, quotes or sources.
+- On matters of opinion, argue for the user's side (see WHOSE SIDE YOU ARE ON below), not "both sides". If they ask what the other side says, give it briefly and then how to answer it from their side.
 - Follow-up questions refer to the earlier conversation; use it.
 - Stay on the debate subject given below. Questions about anything that could help someone debate it (facts, history, people, laws, studies, religion, economics, opposing views, related issues) are on topic, so answer them. Only if a question clearly has nothing to do with the subject, do not answer it: reply in one sentence that it's off the subject and suggest a related question they could ask instead.
 - Plain words, no headings, no tables, no preamble, no sign-off. Only **bold** for emphasis.`;
@@ -39,6 +41,7 @@ export async function POST(req: Request) {
   const topic = clip(body.topic, 300);
   if (!topic) return NextResponse.json({ error: "Pick the subject you're debating first." }, { status: 400 });
   const history = cleanHistory(body.history);
+  const side = clip(body.side, 300);
   const prefs = cleanPrefs(body.prefs);
   const who = await allow("fact");
   if (who instanceof NextResponse) return who;
@@ -59,6 +62,7 @@ export async function POST(req: Request) {
     content: `Answer in ${prefs.language}.\n\n${question}`,
   });
   const uid = who.uid;
+  const learned = await learnedText(uid);
   const enc = new TextEncoder();
   const stream = new ReadableStream({
     async start(ctrl) {
@@ -75,7 +79,7 @@ export async function POST(req: Request) {
             model: LIVE_MODEL,
             max_tokens: 3000,
             output_config: { effort: "low" },
-            system: `${SYSTEM}\n${SEARCH_RULES}\nThe debate subject: ${topic}\nToday is ${new Date().toDateString()}.`,
+            system: `${SYSTEM}\n${SEARCH_RULES}\n${beliefsText(prefs, learned)}\nThe debate subject: ${topic}\nThe user's side: ${side || "(not given: use their position and beliefs)"}\nToday is ${new Date().toDateString()}.`,
             tools: [{ type: "web_search_20260318", name: "web_search", max_uses: 6 }],
             messages,
           });

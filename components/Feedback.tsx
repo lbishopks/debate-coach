@@ -8,6 +8,8 @@ type Ctx = { topic?: string; tone?: string; style?: string };
 const FeedbackCtx = createContext<Ctx | null>(null);
 export const FeedbackProvider = FeedbackCtx.Provider;
 export const useFeedbackOn = () => useContext(FeedbackCtx) !== null;
+/** Debate topic etc. for feedback, or null when feedback is off (signed out / demo). */
+export const useFeedbackCtx = () => useContext(FeedbackCtx);
 
 const REASONS = ["Wrong", "Weak", "Too long", "Off topic", "Offensive"];
 

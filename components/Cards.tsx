@@ -2,6 +2,7 @@
 
 import { useState, type ReactNode } from "react";
 import { type FbKind, Vote, useFeedbackOn, useSendFeedback } from "@/components/Feedback";
+import { Agree } from "@/components/Agree";
 import { PinButton, usePin } from "@/components/Pins";
 import type { SourceCheck } from "@/lib/sourcecheck";
 import { AdjustButton, AdjustChips, useAdjustable } from "@/components/Adjust";
@@ -84,6 +85,7 @@ export function CopyCard({ kind, text: original, small, best, alt, forceCopied, 
       <PinButton text={text} kind={label ?? kind} />
       <Vote kind={fb} text={plain(text)} label={label ?? kind} />
     </span>
+    <Agree key={text} text={plain(text)} />
     {adj.open && <AdjustChips text={text} onDone={adj.push} onUndo={adj.adjusted ? adj.undo : undefined} />}
     <ProofPanel p={proof} mode="back" />
     </div>

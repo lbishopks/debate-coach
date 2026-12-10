@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { logAi } from "@/lib/audit";
 import { beliefsText, cleanPrefs } from "@/lib/prefs";
+import { learnedText } from "@/lib/learn";
 import { SMART_MODEL, clip, costOf, errorResponse, getClient, isDemo } from "@/lib/server";
 import { allow } from "@/lib/guard";
 import { addCost, refund } from "@/lib/store";
@@ -43,7 +44,7 @@ export async function POST(req: Request) {
       betas: ["server-side-fallback-2026-07-01"],
       fallbacks: "default",
       output_config: { effort: "medium" },
-      system: `${SYSTEM}\nToday is ${new Date().toDateString()}. Use the most recent facts you know, put the year in brackets after each number or fact (e.g. "[2025]"), and say "check for newer data" if it may be outdated.${prefs.beliefs ? `\n${beliefsText(prefs)}` : ""}`,
+      system: `${SYSTEM}\nToday is ${new Date().toDateString()}. Use the most recent facts you know, put the year in brackets after each number or fact (e.g. "[2025]"), and say "check for newer data" if it may be outdated.\n${beliefsText(prefs, await learnedText(who.uid))}`,
       messages: [
         {
           role: "user",

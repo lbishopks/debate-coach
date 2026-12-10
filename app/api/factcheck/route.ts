@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { logAi } from "@/lib/audit";
 import type Anthropic from "@anthropic-ai/sdk";
 import { cleanPrefs, factStyleText } from "@/lib/prefs";
+import { learnedText } from "@/lib/learn";
 import { SMART_MODEL, clip, costOf, errorResponse, getClient, isDemo } from "@/lib/server";
 import { allow } from "@/lib/guard";
 import { addCost, refund } from "@/lib/store";
@@ -48,6 +49,7 @@ export async function POST(req: Request) {
 
   try {
     const client = getClient();
+    const learned = await learnedText(who.uid);
     const messages: Anthropic.Beta.Messages.BetaMessageParam[] = [
       { role: "user", content: `Fact check this:\n"""${claim}"""` },
     ];
@@ -61,7 +63,7 @@ export async function POST(req: Request) {
         betas: ["server-side-fallback-2026-07-01"],
         fallbacks: "default",
         output_config: { effort: "low" },
-        system: [SYSTEM, SEARCH_RULES, `Today is ${new Date().toDateString()}.`, factStyleText(prefs)].filter(Boolean).join("\n"),
+        system: [SYSTEM, SEARCH_RULES, `Today is ${new Date().toDateString()}.`, factStyleText(prefs, learned)].filter(Boolean).join("\n"),
         tools: [{ type: "web_search_20260318", name: "web_search", max_uses: 4 }],
         messages,
       });

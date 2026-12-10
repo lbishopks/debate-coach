@@ -3,6 +3,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { logAi } from "@/lib/audit";
 import { ADJUSTS, CUSTOM_MAX } from "@/lib/adjust";
 import { cleanPrefs, beliefsText } from "@/lib/prefs";
+import { learnedText } from "@/lib/learn";
 import { LIVE_MODEL, clip, costOf, errorResponse, getClient, isDemo } from "@/lib/server";
 import { allow } from "@/lib/guard";
 import { addCost, rateLimit } from "@/lib/store";
@@ -56,7 +57,7 @@ export async function POST(req: Request) {
           `Write it in ${prefs.language}.\n\nThe line to rewrite: """${text.replace(/\*\*/g, "")}"""\n\nThe change: ${change}`,
       },
     ];
-    const bg = beliefsText(prefs);
+    const bg = beliefsText(prefs, await learnedText(who.uid));
     const system = `${SYSTEM}${bg ? `\n${bg}` : ""}${prefs.avoid ? `\nThe debater asked you to avoid: "${prefs.avoid}".` : ""}\nToday is ${new Date().toDateString()}.`;
     let res: Anthropic.Beta.Messages.BetaMessage | null = null;
     let spent = 0;

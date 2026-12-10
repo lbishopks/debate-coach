@@ -7,7 +7,8 @@ import { z } from "zod";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { LIVE_MODEL, clip, costOf, errorResponse, getClient, isDemo } from "@/lib/server";
 import { allow, whoIs } from "@/lib/guard";
-import { DEFAULT_PREFS, cleanPrefs, voiceKey, voiceText } from "@/lib/prefs";
+import { DEFAULT_PREFS, SIDE_RULES, cleanPrefs, voiceKey, voiceText } from "@/lib/prefs";
+import { learnedText } from "@/lib/learn";
 import { addCost, rateLimit, redis } from "@/lib/store";
 
 const KEEP_SECONDS = 60 * 60 * 24 * 14; // two weeks, then it's made again with newer facts
@@ -61,12 +62,17 @@ export async function POST(req: Request) {
 
   // The debater's style and political position shape every answer. Default style keeps the shared cache.
   const prefs = cleanPrefs(body.prefs);
-  const voice = voiceKey(prefs) === voiceKey(DEFAULT_PREFS) ? "" : `|v:${voiceKey(prefs)}`;
-  const id = `${norm(topic)}|${norm(side)}${after ? `|${norm(after.they_say)}|${norm(after.answer)}` : ""}${voice}`;
-  const key = `${after ? "pbn" : "pb2"}:${createHash("sha256").update(id).digest("hex").slice(0, 32)}`;
-  // Cached: no AI cost, so only check that the plan includes live help.
   const who = await whoIs();
   if (who instanceof NextResponse) return who;
+  // What the user taught the app with "Do you agree?" makes their playbook their own (own cache entry).
+  const learned = await learnedText(who.uid);
+  const voice =
+    voiceKey(prefs) === voiceKey(DEFAULT_PREFS) && !learned
+      ? ""
+      : `|v:${voiceKey(prefs)}${learned ? `|l:${createHash("sha256").update(learned).digest("hex").slice(0, 16)}` : ""}`;
+  const id = `${norm(topic)}|${norm(side)}${after ? `|${norm(after.they_say)}|${norm(after.answer)}` : ""}${voice}`;
+  const key = `${after ? "pbn2" : "pb3"}:${createHash("sha256").update(id).digest("hex").slice(0, 32)}`;
+  // Cached: no AI cost, so only check that the plan includes live help.
   if (who.plan.limits.live <= 0) return NextResponse.json({ error: "The playbook is on the paid plans.", upgrade: true }, { status: 402 });
   const cached = await redis().get<PlaybookItem[]>(key).catch(() => null);
   if (cached) return NextResponse.json({ items: cached, cached: true });
@@ -82,12 +88,12 @@ export async function POST(req: Request) {
       model: LIVE_MODEL,
       max_tokens: 3000,
       output_config: { effort: "low", format: zodOutputFormat(Playbook) },
-      system: [after ? NEXT : SYSTEM, voice ? `\nThe debater's style and worldview:\n${voiceText(prefs)}` : ""].join(""),
+      system: [after ? NEXT : SYSTEM, voice ? `\nThe debater's style and worldview:\n${voiceText(prefs, learned)}` : `\n${SIDE_RULES}`].join(""),
       messages: [
         {
           role: "user",
           content:
-            `Topic: ${topic}\nThe debater's side: ${side || "(not given: assume the opposite of the most common view)"}` +
+            `Topic: ${topic}\nThe debater's side: ${side || "(not given: take the side their political position and beliefs would take; if unknown, the opposite of the most common view)"}` +
             (after ? `\n\nThe opponent said: ${after.they_say}\nThe debater answered: ${after.answer}` : ""),
         },
       ],
