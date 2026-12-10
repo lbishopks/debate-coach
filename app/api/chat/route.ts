@@ -5,7 +5,7 @@ import { cleanPrefs } from "@/lib/prefs";
 import { LIVE_MODEL, clip, costOf, errorResponse, getClient, isDemo } from "@/lib/server";
 import { allow } from "@/lib/guard";
 import { addCost, rateLimit } from "@/lib/store";
-import { textAndSources } from "@/lib/sources";
+import { SEARCH_RULES, searchErrors, textAndSources } from "@/lib/sources";
 
 export const maxDuration = 60;
 
@@ -65,6 +65,7 @@ export async function POST(req: Request) {
       const send = (o: object) => ctrl.enqueue(enc.encode(JSON.stringify(o) + "\n"));
       let res: Anthropic.Beta.Messages.BetaMessage | null = null;
       let spent = 0;
+      const all: Anthropic.Beta.Messages.BetaContentBlock[] = []; // every round's blocks, for sources
       // Usage of the round in progress, so a request cut off midway is still counted.
       let partial: { input_tokens: number; output_tokens: number } | null = null;
       try {
@@ -74,8 +75,8 @@ export async function POST(req: Request) {
             model: LIVE_MODEL,
             max_tokens: 3000,
             output_config: { effort: "low" },
-            system: `${SYSTEM}\nThe debate subject: ${topic}\nToday is ${new Date().toDateString()}.`,
-            tools: [{ type: "web_search_20260318", name: "web_search", max_uses: 3 }],
+            system: `${SYSTEM}\n${SEARCH_RULES}\nThe debate subject: ${topic}\nToday is ${new Date().toDateString()}.`,
+            tools: [{ type: "web_search_20260318", name: "web_search", max_uses: 6 }],
             messages,
           });
           for await (const ev of s) {
@@ -85,6 +86,7 @@ export async function POST(req: Request) {
             else if (ev.type === "content_block_start" && ev.content_block.type === "server_tool_use") send({ t: "searching" });
           }
           res = await s.finalMessage();
+          all.push(...res.content);
           partial = null;
           spent += costOf(res.model, res.usage);
           if (res.stop_reason !== "pause_turn") break;
@@ -95,9 +97,9 @@ export async function POST(req: Request) {
           send({ t: "error", error: "The AI couldn't answer that one." });
           await logAi(uid, "ask", { kind: "chat", topic, question }, `(no answer: ${res?.stop_reason})`);
         } else {
-          const { text, sources } = textAndSources(res.content, 5);
+          const { text, sources } = textAndSources(all, 5);
           send({ t: "done", question, answer: text.trim(), sources });
-          await logAi(uid, "ask", { kind: "chat", topic, question }, { answer: text, sources });
+          await logAi(uid, "ask", { kind: "chat", topic, question, searchErrors: searchErrors(all) }, { answer: text, sources });
         }
       } catch (err) {
         await addCost(uid, spent + costOf(LIVE_MODEL, partial)).catch(console.error);
