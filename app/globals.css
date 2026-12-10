@@ -711,9 +711,10 @@ textarea.beliefs { min-height: 70px; }
 .adj-btn { width: 38px; height: 34px; border-radius: 10px; border: 1px solid transparent; background: transparent; font-size: 16px; cursor: pointer; padding: 0; opacity: .75; }
 .adj-btn.on { opacity: 1; background: rgba(37,208,196,.15); border-color: rgba(37,208,196,.5); }
 .cb-wrap.has-adj .cb .tap { right: 52px; }
-.cb-wrap.has-adj.has-vote .cb .tap { right: 136px; }
+.cb-wrap.has-adj.has-vote .cb .tap { right: 178px; }
 .cb-wrap.has-adj.has-pin:not(.has-vote) .cb .tap { right: 92px; }
-.cb-wrap.has-adj.has-pin.has-vote .cb .tap { right: 174px; }
+.cb-wrap.has-adj.has-pin.has-vote .cb .tap { right: 216px; }
 .ask-adj { position: relative; }
 .ask-adj > .adj-btn { position: absolute; top: 4px; right: 4px; }
 .ask-adj .ask-body .tap { right: 44px; }
+@media (min-width: 700px) { .adj-row { flex-wrap: wrap; overflow: visible; } }

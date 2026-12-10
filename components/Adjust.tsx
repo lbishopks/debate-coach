@@ -85,9 +85,10 @@ export function AdjustChips({ text, they, onDone, onUndo, undoLabel }: { text: s
     <div className="adj" onClick={(e) => e.stopPropagation()}>
       <div className="adj-row">
         {onUndo && chip("undo", undoLabel ?? "↶ Undo", onUndo, "undo")}
-        {ADJUSTS.map((a) => chip(a.id, a.label, () => run(a.id, a.label)))}
         {mine.list.map((m) => chip(`m:${m}`, `✍ ${m}`, () => run("custom", `✍ ${m}`, m), "mine"))}
+        {ADJUSTS.slice(0, 4).map((a) => chip(a.id, a.label, () => run(a.id, a.label)))}
         {chip("type", typing ? "✕ Close" : "✍ My way…", () => setTyping((t) => !t), "type")}
+        {ADJUSTS.slice(4).map((a) => chip(a.id, a.label, () => run(a.id, a.label)))}
       </div>
       {typing && (
         <form
