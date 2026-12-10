@@ -63,7 +63,7 @@ export async function POST(req: Request) {
   }
 
   // Someone already asked for proof of these exact words: show the same sources at no charge.
-  const key = `proof:${mode}:${createHash("sha256").update(norm(text)).digest("hex").slice(0, 32)}`;
+  const key = `proof:${mode}:${createHash("sha256").update(`${norm(topic)}\n${norm(text)}`).digest("hex").slice(0, 32)}`;
   const me = await whoIs();
   if (me instanceof NextResponse) return me;
   if (me.plan.limits.fact > 0 && !exclude.length) {
