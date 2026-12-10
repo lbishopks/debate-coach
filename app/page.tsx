@@ -1464,7 +1464,10 @@ export default function Home() {
       const subs = (d.subjects ??= d.topic.trim() ? [{ t: d.startedAt, topic: d.topic, side: d.side }] : []);
       const last = subs[subs.length - 1];
       if (topic.trim() && (!last || norm(last.topic) !== norm(topic))) {
-        subs.push({ t: Date.now(), topic, side });
+        // Typing a new subject changes it letter by letter: a change within 20 s of the last one
+        // replaces it instead of adding a new subject.
+        if (last && subs.length > 1 && Date.now() - last.t < 20_000) Object.assign(last, { topic, side });
+        else subs.push({ t: Date.now(), topic, side });
         saveHistory();
       } else if (last && side) last.side = side;
       d.me = mine;
