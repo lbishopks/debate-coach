@@ -4,8 +4,10 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { SignInButton } from "@clerk/nextjs";
 import { CopyCard, FactResult, ScorecardView, Sheet, SheetExport, copyText } from "@/components/Cards";
+import { ProofSaved } from "@/components/Proof";
 import {
   type Debate,
+  subjectAt,
   type DebateSummary,
   debateAsText,
   deleteDebate,
@@ -24,6 +26,108 @@ function when(t: number) {
 const minutes = (d: { startedAt: number; endedAt: number }) => `${Math.max(1, Math.round((d.endedAt - d.startedAt) / 60000))} min`;
 const ICON = { live: "🎙", fact: "🔎", prep: "📝" } as const;
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
+
+type Group = {
+  subject: string;
+  asks: NonNullable<Debate["asks"]>;
+  facts: Debate["facts"];
+  comebacks: Debate["comebacks"];
+  proofs: NonNullable<Debate["proofs"]>;
+  chats: NonNullable<Debate["chats"]>;
+};
+
+/** Everything in a debate, grouped by the subject it was about (in the order the subjects came up). */
+function groupBySubject(d: Debate): Group[] {
+  const groups = new Map<string, Group>();
+  const key = (s: string) => s.trim().toLowerCase();
+  const get = (s: string) => {
+    const k = key(s || d.topic);
+    if (!groups.has(k)) groups.set(k, { subject: s || d.topic, asks: [], facts: [], comebacks: [], proofs: [], chats: [] });
+    return groups.get(k)!;
+  };
+  for (const s of d.subjects ?? []) get(s.topic); // keep the order they came up in
+  for (const a of d.asks ?? []) get(subjectAt(d, a.t)).asks.push(a);
+  for (const f of d.facts) get(subjectAt(d, f.t)).facts.push(f);
+  for (const b of d.comebacks) get(subjectAt(d, b.t)).comebacks.push(b);
+  for (const p of d.proofs ?? []) get(p.subject || subjectAt(d, p.t)).proofs.push(p);
+  for (const c of d.chats ?? []) get(c.subject || subjectAt(d, c.t)).chats.push(c);
+  const all = [...groups.values()];
+  const used = all.filter((g) => g.asks.length || g.facts.length || g.comebacks.length || g.proofs.length || g.chats.length);
+  return used.length ? used : all.slice(0, 1);
+}
+
+function SubjectSection({ g, many, live }: { g: Group; many: boolean; live: boolean }) {
+  const nComebacks = g.comebacks.reduce((n, b) => n + b.items.length, 0);
+  return (
+    <section className={many ? "subject-section" : ""}>
+      {many && <h2 className="subject-head">🗂 {g.subject}</h2>}
+      {g.asks.length > 0 && (
+        <div className="card">
+          <h2>Your questions and arguments ({g.asks.length})</h2>
+          {g.asks.map((a, i) => (
+            <div key={i} className="hist-fact">
+              <p className="hint" style={{ margin: "0 0 4px" }}>{a.kind === "argument" ? "💪 You argued: " : "❓ You asked: "}<b>{a.question}</b></p>
+              <CopyCard kind={a.date || (a.kind === "argument" ? "Stronger" : "Answer")} text={[a.answer, ...a.points.map((p) => "• " + p)].join("\n")} small />
+              {a.sources.length > 0 && (
+                <p className="hint" style={{ margin: "4px 0 0" }}>
+                  {a.sources.map((s, j) => <a key={j} href={s.url} target="_blank" rel="noreferrer" style={{ marginRight: 8 }}>{s.title}</a>)}
+                </p>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+      {g.proofs.length > 0 && (
+        <div className="card">
+          <h2>References ({g.proofs.length})</h2>
+          {g.proofs.map((p, i) => <div key={i} className="hist-fact"><ProofSaved mode={p.mode} text={p.text} claims={p.claims} /></div>)}
+        </div>
+      )}
+      {g.chats.length > 0 && (
+        <div className="card">
+          <h2>Ask about this ({g.chats.length})</h2>
+          {g.chats.map((c, i) => (
+            <div key={i} className="hist-fact">
+              <div className="about-box"><span className="about-label">💬 About · {c.about.label}</span><p>{c.about.text}</p></div>
+              {c.turns.map((u, j) => (
+                <div key={j} style={{ marginTop: 8 }}>
+                  <p className="hint" style={{ margin: "0 0 4px" }}>❓ You asked: <b>{u.q}</b></p>
+                  <CopyCard kind="Answer" text={u.a} small />
+                  {u.sources.length > 0 && (
+                    <p className="hint" style={{ margin: "4px 0 0" }}>
+                      {u.sources.map((s, k) => <a key={k} href={s.url} target="_blank" rel="noreferrer" style={{ marginRight: 8 }}>{s.title}</a>)}
+                    </p>
+                  )}
+                </div>
+              ))}
+            </div>
+          ))}
+        </div>
+      )}
+      {g.facts.length > 0 && (
+        <div className="card">
+          <h2>Fact checks ({g.facts.length})</h2>
+          {g.facts.map((f, i) => <div key={i} className="hist-fact"><FactResult fact={f} /></div>)}
+        </div>
+      )}
+      {live && (nComebacks > 0 || !many) && (
+        <div className="card">
+          <h2>Comebacks ({nComebacks})</h2>
+          {g.comebacks.length === 0 && <p className="hint">No comebacks{many ? " on this subject" : " in this debate"}.</p>}
+          {g.comebacks.map((b, i) => (
+            <div key={i}>
+              <p className="hint hist-time">
+                {new Date(b.t).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", second: "2-digit" })}
+                {b.claim ? <> · They said: <b>{b.claim}</b></> : null}
+              </p>
+              {b.items.map((c, j) => <CopyCard key={j} kind={c.kind} text={c.text} small best={j === 0 && b.items.length > 1} />)}
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
 
 function details(d: DebateSummary) {
   if (d.kind === "fact") return "Fact check";
@@ -109,7 +213,6 @@ export default function HistoryPage() {
       else turns.push({ sp: l.speaker, text: l.text });
     }
     const kind = open.kind ?? "live";
-    const nComebacks = open.comebacks.reduce((n, b) => n + b.items.length, 0);
     return (
       <div className="wrap" style={{ maxWidth: 760 }}>
         <header>
@@ -119,6 +222,9 @@ export default function HistoryPage() {
         <p className="sub">
           {open.side ? `You: ${open.side} · ` : ""}{when(open.startedAt)}{kind === "live" ? ` · ${minutes(open)}` : ""}
         </p>
+        {(open.subjects?.length ?? 0) > 1 && (
+          <p className="hint subject-list">🗂 Subjects: {open.subjects!.map((x) => x.topic).join(" → ")}</p>
+        )}
         {kind === "live" && (
           <a className="btn primary big" href={`/?continue=${encodeURIComponent(open.id)}`} style={{ display: "block", textAlign: "center", textDecoration: "none", marginBottom: 10 }}>
             ▶ Continue this debate
@@ -152,23 +258,6 @@ export default function HistoryPage() {
           </div>
         )}
 
-        {open.asks && open.asks.length > 0 && (
-          <div className="card">
-            <h2>Your questions and arguments ({open.asks.length})</h2>
-            {open.asks.map((a, i) => (
-              <div key={i} className="hist-fact">
-                <p className="hint" style={{ margin: "0 0 4px" }}>{a.kind === "argument" ? "💪 You argued: " : "❓ You asked: "}<b>{a.question}</b></p>
-                <CopyCard kind={a.date || (a.kind === "argument" ? "Stronger" : "Answer")} text={[a.answer, ...a.points.map((p) => "• " + p)].join("\n")} small />
-                {a.sources.length > 0 && (
-                  <p className="hint" style={{ margin: "4px 0 0" }}>
-                    {a.sources.map((s, j) => <a key={j} href={s.url} target="_blank" rel="noreferrer" style={{ marginRight: 8 }}>{s.title}</a>)}
-                  </p>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
-
         {open.pins && open.pins.length > 0 && (
           <div className="card">
             <h2>Pinned ({open.pins.length})</h2>
@@ -176,30 +265,9 @@ export default function HistoryPage() {
           </div>
         )}
 
-        {open.facts.length > 0 && (
-          <div className="card">
-            <h2>Fact checks ({open.facts.length})</h2>
-            {open.facts.map((f, i) => (
-              <div key={i} className="hist-fact"><FactResult fact={f} /></div>
-            ))}
-          </div>
-        )}
-
-        {kind === "live" && (
-          <div className="card">
-            <h2>Comebacks ({nComebacks})</h2>
-            {open.comebacks.length === 0 && <p className="hint">No comebacks in this debate.</p>}
-            {open.comebacks.map((b, i) => (
-              <div key={i}>
-                <p className="hint hist-time">
-                  {new Date(b.t).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", second: "2-digit" })}
-                  {b.claim ? <> · They said: <b>{b.claim}</b></> : null}
-                </p>
-                {b.items.map((c, j) => <CopyCard key={j} kind={c.kind} text={c.text} small best={j === 0 && b.items.length > 1} />)}
-              </div>
-            ))}
-          </div>
-        )}
+        {groupBySubject(open).map((g) => (
+          <SubjectSection key={g.subject} g={g} many={(open.subjects?.length ?? 0) > 1} live={kind === "live"} />
+        ))}
 
         {kind === "live" && (
           <div className="card">
@@ -264,7 +332,7 @@ export default function HistoryPage() {
           ) : (
             list.map((d) => (
               <a key={d.id} className="hist-item" href={`#${d.id}`}>
-                <b>{ICON[d.kind]} {d.topic || "Debate"}</b>
+                <b>{ICON[d.kind]} {d.subjects?.length ? d.subjects.join(" → ") : d.topic || "Debate"}</b>
                 <span>{when(d.startedAt)} · {details(d)}</span>
                 {d.snippet && <span className="hist-snippet"><Marked text={d.snippet} q={q} /></span>}
               </a>

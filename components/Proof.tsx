@@ -8,7 +8,13 @@ import { proofText, type ProofClaim, type ProofMode, type ProofResult } from "@/
 // "📎 Proof" on the user's own answers and "🔍 Prove it wrong" on what the opponent said:
 // real, web-searched sources (publisher, date, the words on the page) the user can show on stream.
 
-type Ctx = { topic: string; onUpgrade?: () => void; onUsed?: () => void };
+type Ctx = {
+  topic: string;
+  onUpgrade?: () => void;
+  onUsed?: () => void;
+  /** A new or changed result, so the debate can keep it in its history. */
+  onResult?: (mode: ProofMode, text: string, data: ProofResult) => void;
+};
 const ProofCtx = createContext<Ctx | null>(null);
 export const ProofProvider = ProofCtx.Provider;
 export const useProofOn = () => useContext(ProofCtx) !== null;
@@ -51,6 +57,7 @@ export function useProof(text: string, mode: ProofMode) {
       done.set(keyOf(mode, text), next);
       setState({ data: next });
       ctx?.onUsed?.();
+      ctx?.onResult?.(mode, plain(text), next);
       return "";
     } catch {
       return "No connection. Try again.";
@@ -71,6 +78,7 @@ export function useProof(text: string, mode: ProofMode) {
       done.set(k, data);
       setState({ data });
       ctx?.onUsed?.();
+      ctx?.onResult?.(mode, plain(text), data);
     } catch {
       setState({ err: "No connection. Try again." });
     }
@@ -120,14 +128,14 @@ const LABELS: Record<string, { text: string; cls: string }> = {
   UNPROVEN: { text: "❓ UNPROVEN · ask for their source", cls: "v-none" },
 };
 
-function ClaimProof({ c, onAnother }: { c: ProofClaim; onAnother: () => Promise<string> }) {
+function ClaimProof({ c, onAnother }: { c: ProofClaim; onAnother?: () => Promise<string> }) {
   const [copied, setCopied] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const again = async () => {
     setBusy(true);
     setErr("");
-    setErr(await onAnother());
+    setErr((await onAnother?.()) ?? "");
     setBusy(false);
   };
   const copy = async (what: string, text: string) => {
@@ -163,9 +171,11 @@ function ClaimProof({ c, onAnother }: { c: ProofClaim; onAnother: () => Promise<
             {copied === "all" ? "Copied ✓" : "📋 Copy line + source"}
           </button>
         )}
-        <button type="button" className="btn small proof-again" disabled={busy} onClick={(e) => { e.stopPropagation(); again(); }}>
-          {busy ? "Searching…" : "🔄 Find a different source"}
-        </button>
+        {onAnother && (
+          <button type="button" className="btn small proof-again" disabled={busy} onClick={(e) => { e.stopPropagation(); again(); }}>
+            {busy ? "Searching…" : "🔄 Find a different source"}
+          </button>
+        )}
         <AskAboutButton text={proofText(c)} label="Reference" pill small />
       </div>
       {err && <p className="adj-err">{err}</p>}
@@ -211,5 +221,15 @@ export function Proof({ text, mode }: { text: string; mode: ProofMode }) {
       <ProofPill p={p} mode={mode} />
       <ProofPanel p={p} mode={mode} />
     </>
+  );
+}
+
+/** A saved result, for History: same look, no new searches. */
+export function ProofSaved({ mode, text, claims }: { mode: ProofMode; text: string; claims: ProofClaim[] }) {
+  return (
+    <div className={`proof ${mode}`}>
+      <div className="proof-head"><span>{mode === "back" ? "📎 References for" : "🔍 Proving wrong"}: <i style={{ fontWeight: 400 }}>{text.length > 160 ? text.slice(0, 160) + "…" : text}</i></span></div>
+      {claims.map((c, i) => <ClaimProof key={i} c={c} />)}
+    </div>
   );
 }

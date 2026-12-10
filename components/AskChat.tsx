@@ -55,7 +55,7 @@ function Answer({ text }: { text: string }) {
   );
 }
 
-export function AskChat({ topic, setTopic, prefs, onBack, onUsed, onUpgrade, usage, about }: {
+export function AskChat({ topic, setTopic, prefs, onBack, onUsed, onUpgrade, usage, about, onSaved }: {
   topic: string;
   setTopic: (t: string) => void;
   prefs: Prefs;
@@ -65,6 +65,8 @@ export function AskChat({ topic, setTopic, prefs, onBack, onUsed, onUpgrade, usa
   usage?: React.ReactNode;
   /** "Ask about this": the piece of info the questions are about. Starts a separate chat. */
   about?: AskAboutItem | null;
+  /** Keep the chat somewhere else (inside the live debate) instead of as its own history entry. */
+  onSaved?: (chat: { id: string; t: number; turns: { q: string; a: string; sources: { title: string; url: string }[] }[] }) => void;
 }) {
   const [turns, setTurns] = useState<ChatTurn[]>([]);
   const [chatId, setChatId] = useState("");
@@ -113,6 +115,7 @@ export function AskChat({ topic, setTopic, prefs, onBack, onUsed, onUpgrade, usa
   const save = (id: string, list: ChatTurn[]) => {
     const done = list.filter((x) => !x.status);
     if (!done.length) return;
+    if (onSaved) return onSaved({ id, t: done[0].t, turns: done.map((x) => ({ q: x.q, a: x.a, sources: x.sources.map(({ title, url }) => ({ title, url })) })) });
     const d: Debate = {
       id,
       kind: "fact",

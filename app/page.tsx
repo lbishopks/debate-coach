@@ -1366,7 +1366,7 @@ export default function Home() {
     if (debateRef.current) return;
     claimsRef.current = [];
     const now = Date.now();
-    debateRef.current = { id: newDebateId(), kind: "live", startedAt: now, endedAt: now, topic, side, me: mine, lines: [], comebacks: [], facts: [], pins: pins.map((p) => p.text) };
+    debateRef.current = { id: newDebateId(), kind: "live", startedAt: now, endedAt: now, topic, side, me: mine, lines: [], comebacks: [], facts: [], pins: pins.map((p) => p.text), subjects: topic.trim() ? [{ t: now, topic, side }] : [] };
   };
   // "Continue this debate" from history: reopen it on the live screen where it left off.
   const [resuming, setResuming] = useState("");
@@ -1460,11 +1460,21 @@ export default function Home() {
   useEffect(() => {
     const d = debateRef.current;
     if (d) {
+      // Keep a timeline of subjects, so History can show what was said about each one.
+      const subs = (d.subjects ??= d.topic.trim() ? [{ t: d.startedAt, topic: d.topic, side: d.side }] : []);
+      const last = subs[subs.length - 1];
+      if (topic.trim() && (!last || norm(last.topic) !== norm(topic))) {
+        // Typing a new subject changes it letter by letter: a change within 20 s of the last one
+        // replaces it instead of adding a new subject.
+        if (last && subs.length > 1 && Date.now() - last.t < 20_000) Object.assign(last, { topic, side });
+        else subs.push({ t: Date.now(), topic, side });
+        saveHistory();
+      } else if (last && side) last.side = side;
       d.me = mine;
       d.topic = topic;
       d.side = side;
     }
-  }, [mine, topic, side]);
+  }, [mine, topic, side, saveHistory]);
 
   // Save if the tab is closed or hidden mid-debate.
   useEffect(() => {
@@ -1521,10 +1531,33 @@ export default function Home() {
   const aboutCtx = { open: setAboutItem };
   const aboutOverlay = () => aboutItem && (
     <div className="ask-overlay" role="dialog" aria-label="Ask about this">
-      <AskChat key={aboutItem.text} about={aboutItem} topic={topic} setTopic={setTopic} prefs={prefs} onBack={() => setAboutItem(null)} onUsed={refreshMe} onUpgrade={() => { setAboutItem(null); showPlans(); }} usage={usageLine} />
+      <AskChat key={aboutItem.text} about={aboutItem} onSaved={screen === "live" && debateRef.current ? (c) => {
+        // An "Ask about this" chat during a live debate is kept inside that debate.
+        const d = debateRef.current;
+        if (!d) return;
+        const list = (d.chats ??= []);
+        const rec = { t: c.t, id: c.id, about: aboutItem, subject: topic, turns: c.turns };
+        const i = list.findIndex((x) => x.id === c.id);
+        if (i >= 0) list[i] = { ...rec, subject: list[i].subject };
+        else list.push(rec);
+        saveHistory();
+      } : undefined} topic={topic} setTopic={setTopic} prefs={prefs} onBack={() => setAboutItem(null)} onUsed={refreshMe} onUpgrade={() => { setAboutItem(null); showPlans(); }} usage={usageLine} />
     </div>
   );
-  const proofCtx = { topic, onUsed: refreshMe, onUpgrade: () => showPlans("Proof with real sources uses your fact checks. Get more on Mid and Premium.") };
+  const proofCtx = {
+    topic,
+    onUsed: refreshMe,
+    // References found during a live debate are kept in it (History shows them under their subject).
+    onResult: (mode: "back" | "refute", text: string, data: { claims: { claim: string; verdict: string; says: string; sources: { url: string; title: string; publisher: string; age?: string; quote?: string }[] }[] }) => {
+      const d = debateRef.current;
+      if (!d || screen !== "live" || !data.claims.length) return;
+      const list = (d.proofs ??= []);
+      const rec = { t: Date.now(), mode, text, subject: topic, claims: data.claims.map(({ claim, verdict, says, sources }) => ({ claim, verdict, says, sources })) };
+      const i = list.findIndex((p) => p.mode === mode && p.text === text);
+      if (i >= 0) list[i] = { ...rec, t: list[i].t };
+      else list.push(rec);
+      saveHistory();
+    }, onUpgrade: () => showPlans("Proof with real sources uses your fact checks. Get more on Mid and Premium.") };
 
   // ================= SCREENS =================
 
