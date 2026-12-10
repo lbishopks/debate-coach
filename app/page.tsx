@@ -184,6 +184,9 @@ export default function Home() {
     setSide(newSide ?? remembered ?? "");
     setHeardTopic("");
     setQuickTopic(null);
+    newSubjectRef.current = false; // a subject was picked: stop waiting for words
+    setNewSubjectWait((w) => (w === "wait" ? "" : w));
+    setPanel((p) => (p === "topic" ? "" : p));
   };
 
   useEffect(() => {
@@ -851,11 +854,17 @@ export default function Home() {
     setHeardTopic("");
     const text = recentText(20_000);
     if (!text.trim()) {
-      newSubjectRef.current = true;
-      setNewSubjectWait("wait");
+      // Nothing said on the new subject yet (Ask mode only listens while the mic is held, so this
+      // is the usual case). Open the topic box right away so they can tap or type the new subject.
+      // If the mic is on, it also names the subject itself from their next words.
+      setQuickTopic("");
+      setPanel("topic");
+      newSubjectRef.current = listening;
+      setNewSubjectWait(listening ? "wait" : "");
       return;
     }
     newSubjectRef.current = false;
+    setPanel("");
     setNewSubjectWait("find");
     // Wait for any answer still running (it will be dropped), then ask about the new subject.
     const tryNow = () => {
@@ -2217,7 +2226,7 @@ export default function Home() {
             </span>
           )}
           <button className="tf-subject" title="They moved on? Tap and it follows the new subject" onClick={newSubjectNow} disabled={newSubjectWait === "find"}>
-            {newSubjectWait === "find" ? "🔄 …" : newSubjectWait === "wait" ? "👂 …" : "🔄 New subject"}
+            {newSubjectWait === "find" ? "🔄 …" : newSubjectWait === "wait" ? "👂 Listening…" : "🔄 New subject"}
           </button>
           <button className="end-btn" onClick={endDebate} title="End debate">End</button>
         </div>
