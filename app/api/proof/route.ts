@@ -50,6 +50,8 @@ export async function POST(req: Request) {
   const text = clip(body.text, 1500);
   const topic = clip(body.topic, 200);
   const mode: ProofMode = body.mode === "refute" ? "refute" : "back";
+  // "Find a different source": pages the user already saw and didn't like.
+  const exclude: string[] = Array.isArray(body.exclude) ? body.exclude.filter((u: unknown) => typeof u === "string").slice(0, 12).map((u: string) => u.slice(0, 300)) : [];
   if (!text) return NextResponse.json({ error: "Nothing to find proof for." }, { status: 400 });
 
   if (isDemo()) {
@@ -64,7 +66,7 @@ export async function POST(req: Request) {
   const key = `proof:${mode}:${createHash("sha256").update(norm(text)).digest("hex").slice(0, 32)}`;
   const me = await whoIs();
   if (me instanceof NextResponse) return me;
-  if (me.plan.limits.fact > 0) {
+  if (me.plan.limits.fact > 0 && !exclude.length) {
     const cached = await redis().get<ProofResult>(key).catch(() => null);
     if (cached) return NextResponse.json({ ...cached, cached: true });
   }
@@ -77,7 +79,8 @@ export async function POST(req: Request) {
   try {
     const client = getClient();
     const messages: Anthropic.Beta.Messages.BetaMessageParam[] = [
-      { role: "user", content: `${topic ? `Debate subject: ${topic}\n` : ""}${mode === "back" ? "What the debater will say" : "What the opponent said"}:\n"""${text}"""` },
+      { role: "user", content: `${topic ? `Debate subject: ${topic}\n` : ""}${mode === "back" ? "What the debater will say" : "What the opponent said"}:\n"""${text}"""` +
+          (exclude.length ? `\n\nThe debater did NOT like these sources. Find DIFFERENT reputable sources (other pages, ideally other publishers). Do not cite any of these:\n${exclude.join("\n")}` : "") },
     ];
     let res: Anthropic.Beta.Messages.BetaMessage | null = null;
     let spent = 0;
@@ -103,10 +106,12 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Couldn't find sources for that one." }, { status: 422 });
     }
     const out = parseProof(content, mode);
+    // Belt and braces: drop any page the user already turned down.
+    if (exclude.length) for (const c of out.claims) c.sources = c.sources.filter((x) => !exclude.includes(x.url));
     await logAi(who.uid, "proof", { mode, text }, out);
     // Nothing to check, or no real source found: don't use up a fact check.
     if (!out.claims.some((c) => c.sources.length)) await refund(who.uid, "fact").catch(console.error);
-    else await redis().set(key, out, { ex: KEEP_SECONDS }).catch(console.error);
+    else if (!exclude.length) await redis().set(key, out, { ex: KEEP_SECONDS }).catch(console.error);
     return NextResponse.json(out);
   } catch (err) {
     await refund(who.uid, "fact").catch(console.error);

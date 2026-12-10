@@ -18,6 +18,8 @@ export type ProofClaim = {
   verdict: string;
   says: string; // one line the user can say, with the number or fact
   sources: ProofSource[];
+  /** Pages the user already turned down with "Find a different source". */
+  seen?: string[];
 };
 
 export type ProofResult = { mode: ProofMode; claims: ProofClaim[]; none?: string };

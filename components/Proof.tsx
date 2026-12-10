@@ -26,18 +26,43 @@ export function useProof(text: string, mode: ProofMode) {
   // A new answer in the same card starts fresh.
   useEffect(() => { setState({}); setOpen(false); }, [text]);
 
+  const post = async (body: object) => {
+    const r = await fetch("/api/proof", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode, topic: ctx?.topic ?? "", ...body }),
+    });
+    return { r, data: await r.json().catch(() => ({})) };
+  };
+
+  /** "Find a different source" for one claim: searches again, skipping every page already shown. */
+  const another = async (i: number): Promise<string> => {
+    const cur = state.data;
+    const c = cur?.claims[i];
+    if (!cur || !c) return "";
+    const seen = [...new Set([...(c.seen ?? []), ...c.sources.map((s) => s.url)])];
+    try {
+      const { r, data } = await post({ text: `${c.claim}${c.says ? `\n(${c.says})` : ""}`, exclude: seen });
+      if (!r.ok || !Array.isArray(data.claims)) return data.error || "Couldn't search again. Try again.";
+      const found: ProofClaim | undefined = (data.claims as ProofClaim[]).find((x) => x.sources.length);
+      if (!found) return "No other good source found. These are the best ones.";
+      const next: ProofResult = { ...cur, claims: cur.claims.map((x, j) => (j === i ? { ...found, claim: c.claim, seen } : x)) };
+      done.set(keyOf(mode, text), next);
+      setState({ data: next });
+      ctx?.onUsed?.();
+      return "";
+    } catch {
+      return "No connection. Try again.";
+    }
+  };
+
   const run = async () => {
     const k = keyOf(mode, text);
     const have = done.get(k);
     if (have) return setState({ data: have });
     setState({ busy: true });
     try {
-      const r = await fetch("/api/proof", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: plain(text), mode, topic: ctx?.topic ?? "" }),
-      });
-      const data = await r.json().catch(() => ({}));
+      const { r, data } = await post({ text: plain(text) });
       if (!r.ok || !Array.isArray(data.claims)) {
         setState({ err: data.error || "Couldn't find sources. Try again.", upgrade: Boolean(data.upgrade) });
         return;
@@ -60,6 +85,7 @@ export function useProof(text: string, mode: ProofMode) {
       if (next && !state.data && !state.busy) run();
     },
     retry: run,
+    another,
     onUpgrade: ctx?.onUpgrade,
   };
 }
@@ -93,8 +119,16 @@ const LABELS: Record<string, { text: string; cls: string }> = {
   UNPROVEN: { text: "❓ UNPROVEN · ask for their source", cls: "v-none" },
 };
 
-function ClaimProof({ c }: { c: ProofClaim }) {
+function ClaimProof({ c, onAnother }: { c: ProofClaim; onAnother: () => Promise<string> }) {
   const [copied, setCopied] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const again = async () => {
+    setBusy(true);
+    setErr("");
+    setErr(await onAnother());
+    setBusy(false);
+  };
   const copy = async (what: string, text: string) => {
     await copyText(text);
     setCopied(what);
@@ -122,11 +156,17 @@ function ClaimProof({ c }: { c: ProofClaim }) {
       ) : (
         <p className="hint">No source found for this one.</p>
       )}
-      {c.sources.length > 0 && (
-        <button type="button" className="btn small primary proof-copy" onClick={(e) => { e.stopPropagation(); copy("all", proofText(c)); }}>
-          {copied === "all" ? "Copied ✓" : "📋 Copy line + source"}
+      <div className="proof-acts">
+        {c.sources.length > 0 && (
+          <button type="button" className="btn small primary proof-copy" onClick={(e) => { e.stopPropagation(); copy("all", proofText(c)); }}>
+            {copied === "all" ? "Copied ✓" : "📋 Copy line + source"}
+          </button>
+        )}
+        <button type="button" className="btn small proof-again" disabled={busy} onClick={(e) => { e.stopPropagation(); again(); }}>
+          {busy ? "Searching…" : "🔄 Find a different source"}
         </button>
-      )}
+      </div>
+      {err && <p className="adj-err">{err}</p>}
     </div>
   );
 }
@@ -152,8 +192,8 @@ export function ProofPanel({ p, mode }: { p: ProofHandle; mode: ProofMode }) {
         <p className="hint">{data.none || "No facts to check in this one."} No fact check used.</p>
       ) : (
         <>
-          {data.claims.map((c, i) => <ClaimProof key={i} c={c} />)}
-          <p className="hint proof-foot">Links come from a live web search. Open one before you rely on it.</p>
+          {data.claims.map((c, i) => <ClaimProof key={i} c={c} onAnother={() => p.another(i)} />)}
+          <p className="hint proof-foot">Links come from a live web search: tap one to open it. Not a good source? Tap 🔄 to find a different one (uses 1 fact check).</p>
         </>
       ))}
     </div>

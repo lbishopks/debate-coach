@@ -418,7 +418,7 @@ textarea.beliefs { min-height: 70px; }
 .cl-hello { margin: auto; text-align: center; color: var(--muted); font-size: 18px; line-height: 1.5; padding: 20px; }
 .cl-hello b { color: var(--text); }
 .cl-claim { font-size: 13px; color: var(--muted); margin-bottom: 6px; }
-.cl-claim span { font-weight: 800; color: var(--accent); text-transform: uppercase; font-size: 11px; letter-spacing: .04em; }
+.cl-claim > span { font-weight: 800; color: var(--accent); text-transform: uppercase; font-size: 11px; letter-spacing: .04em; }
 .cl-label { font-size: 12px; font-weight: 800; color: var(--accent2); margin-bottom: 4px; text-transform: uppercase; letter-spacing: .04em; }
 .cl-coach .more { margin-top: 6px; }
 .cl-dock { flex: none; padding: 8px 12px calc(8px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: var(--bg); }
@@ -550,7 +550,7 @@ textarea.beliefs { min-height: 70px; }
 .tf-trail { border-left: 3px solid var(--line); padding-left: 10px; font-size: 13px; color: var(--muted); }
 .tf-trail p { margin: 0 0 6px; }
 .tf-they { margin: 0; font-size: 16px; color: #c9ced8; }
-.tf-they span { font-size: 11px; font-weight: 800; color: var(--accent); text-transform: uppercase; letter-spacing: .04em; margin-right: 4px; }
+.tf-they > span { font-size: 11px; font-weight: 800; color: var(--accent); text-transform: uppercase; letter-spacing: .04em; margin-right: 4px; }
 .tf-kill { text-align: left; background: rgba(37,208,196,.10); border: 2px solid var(--accent2); border-radius: 16px; padding: 12px 14px; color: var(--text); cursor: pointer; display: flex; flex-direction: column; gap: 6px; }
 .tf-kill.copied { background: rgba(37,208,196,.22); }
 .tf-kill-tag { font-size: 12px; font-weight: 800; color: var(--accent2); letter-spacing: .03em; }
@@ -761,3 +761,5 @@ textarea.beliefs { min-height: 70px; }
 .proof-srcs .link { font-size: 12px; }
 .proof-copy { margin-top: 2px; }
 .proof-foot { margin: 8px 0 0; font-size: 11px; }
+.proof-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
+.proof-again { font-weight: 700; }
