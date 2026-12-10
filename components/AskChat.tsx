@@ -73,6 +73,7 @@ export function AskChat({ topic, setTopic, prefs, onBack, onUsed, onUpgrade, usa
   const [subject, setSubject] = useState(topic);
   const endRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const restored = useRef(false);
 
   // The current chat survives a reload or switching screens.
   useEffect(() => {
@@ -91,6 +92,8 @@ export function AskChat({ topic, setTopic, prefs, onBack, onUsed, onUpgrade, usa
     inputRef.current?.focus();
   }, []);
   useEffect(() => {
+    // Skip the first run: the saved chat hasn't reached state yet, so saving now would erase it.
+    if (!restored.current) return void (restored.current = true);
     if (busy) return;
     try {
       localStorage.setItem(STORE, JSON.stringify({ id: chatId, topic: topic.trim(), turns: turns.filter((t) => !t.status).slice(-30) }));
