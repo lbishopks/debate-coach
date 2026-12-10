@@ -418,7 +418,7 @@ textarea.beliefs { min-height: 70px; }
 .cl-hello { margin: auto; text-align: center; color: var(--muted); font-size: 18px; line-height: 1.5; padding: 20px; }
 .cl-hello b { color: var(--text); }
 .cl-claim { font-size: 13px; color: var(--muted); margin-bottom: 6px; }
-.cl-claim span { font-weight: 800; color: var(--accent); text-transform: uppercase; font-size: 11px; letter-spacing: .04em; }
+.cl-claim > span { font-weight: 800; color: var(--accent); text-transform: uppercase; font-size: 11px; letter-spacing: .04em; }
 .cl-label { font-size: 12px; font-weight: 800; color: var(--accent2); margin-bottom: 4px; text-transform: uppercase; letter-spacing: .04em; }
 .cl-coach .more { margin-top: 6px; }
 .cl-dock { flex: none; padding: 8px 12px calc(8px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: var(--bg); }
@@ -550,7 +550,7 @@ textarea.beliefs { min-height: 70px; }
 .tf-trail { border-left: 3px solid var(--line); padding-left: 10px; font-size: 13px; color: var(--muted); }
 .tf-trail p { margin: 0 0 6px; }
 .tf-they { margin: 0; font-size: 16px; color: #c9ced8; }
-.tf-they span { font-size: 11px; font-weight: 800; color: var(--accent); text-transform: uppercase; letter-spacing: .04em; margin-right: 4px; }
+.tf-they > span { font-size: 11px; font-weight: 800; color: var(--accent); text-transform: uppercase; letter-spacing: .04em; margin-right: 4px; }
 .tf-kill { text-align: left; background: rgba(37,208,196,.10); border: 2px solid var(--accent2); border-radius: 16px; padding: 12px 14px; color: var(--text); cursor: pointer; display: flex; flex-direction: column; gap: 6px; }
 .tf-kill.copied { background: rgba(37,208,196,.22); }
 .tf-kill-tag { font-size: 12px; font-weight: 800; color: var(--accent2); letter-spacing: .03em; }
@@ -718,3 +718,48 @@ textarea.beliefs { min-height: 70px; }
 .ask-adj > .adj-btn { position: absolute; top: 4px; right: 4px; }
 .ask-adj .ask-body .tap { right: 44px; }
 @media (min-width: 700px) { .adj-row { flex-wrap: wrap; overflow: visible; } }
+
+/* ---- "📎 References" (back up my answer) and "🔍 Prove it wrong" (their claim): real web-searched sources ---- */
+.proof-btn { width: 38px; height: 34px; border-radius: 10px; border: 1px solid transparent; background: transparent; font-size: 16px; cursor: pointer; padding: 0; opacity: .75; }
+.proof-btn.on { opacity: 1; background: rgba(37,208,196,.15); border-color: rgba(37,208,196,.5); }
+/* With five buttons in the corner, "Tap to copy" moves to the bottom of the card. */
+.cb-wrap.has-proof .cb { padding-bottom: 28px; }
+.cb-wrap.has-proof .cb .tap, .cb-wrap.has-proof.has-adj .cb .tap { top: auto; bottom: 8px; right: 12px; }
+.proof-host { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.proof-host > .proof { flex-basis: 100%; }
+.cl-msg.proof-host, .cl-claim.proof-host { display: block; }
+.cl-msg.proof-host > .proof-pill, .cl-claim.proof-host > .proof-pill { margin: 6px 0 0; display: inline-block; }
+.cl-claim.proof-host > .proof-pill { margin: 0 0 0 6px; }
+.chat-meta > .proof { flex-basis: 100%; order: 2; }
+.proof-pill { flex: none; padding: 9px 14px; border-radius: 99px; border: 1px solid rgba(37,208,196,.55); background: rgba(37,208,196,.08); color: var(--accent2);
+  font-size: 14px; font-weight: 700; cursor: pointer; white-space: nowrap; }
+.proof-pill.refute { border-color: rgba(255,90,90,.55); background: rgba(255,90,90,.08); color: #ff8a8a; }
+.proof-pill.on { background: rgba(37,208,196,.2); }
+.proof-pill.refute.on { background: rgba(255,90,90,.2); }
+.cl-claim .proof-pill, .cl-msg .proof-pill, .tf-they .proof-pill { padding: 5px 11px; font-size: 12px; text-transform: none; letter-spacing: 0; }
+.tf-they.proof-host { display: block; }
+.tf-they .proof-pill { margin-left: 6px; vertical-align: middle; }
+.tf-they > .proof { margin-top: 8px; }
+.tf-proof { margin-top: 8px; }
+.tf-proof .proof-pill { padding: 11px 18px; font-size: 15px; }
+.proof { background: var(--panel); border: 1px solid rgba(37,208,196,.45); border-radius: 12px; padding: 10px 12px; margin-top: 8px; font-size: 14px; color: var(--text);
+  text-align: left; cursor: default; }
+.proof.refute { border-color: rgba(255,90,90,.45); }
+.proof-head { display: flex; justify-content: space-between; align-items: center; font-weight: 800; font-size: 13px; margin-bottom: 6px; }
+.proof .thinking { margin: 4px 0; }
+.proof-claim + .proof-claim { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 10px; }
+.proof-claim .verdict { display: inline-block; margin-bottom: 6px; }
+.proof-what { margin: 0 0 4px; color: var(--muted); font-size: 13px; }
+.proof-says { margin: 0 0 8px; font-weight: 700; line-height: 1.4; }
+.proof-srcs { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.proof-srcs li { background: var(--panel2); border-radius: 10px; padding: 8px 10px; }
+.proof-srcs a { display: block; color: var(--accent2); text-decoration: none; }
+.proof-srcs a b { color: var(--text); }
+.proof-srcs .age { color: var(--muted); font-size: 12px; }
+.proof-title { display: block; font-size: 13px; overflow-wrap: anywhere; }
+.proof-srcs q { display: block; margin: 6px 0 4px; font-size: 13px; color: #c9ced8; font-style: italic; border-left: 3px solid var(--line); padding-left: 8px; }
+.proof-srcs .link { font-size: 12px; }
+.proof-copy { margin-top: 2px; }
+.proof-foot { margin: 8px 0 0; font-size: 11px; }
+.proof-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
+.proof-again { font-weight: 700; }

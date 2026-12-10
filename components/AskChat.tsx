@@ -2,6 +2,7 @@
 
 // "Ask anything": a simple chat for questions and info requests (facts, numbers, background,
 // sources, both sides). Follow-ups remember the conversation. Answers stream in as they are written.
+import { Proof } from "@/components/Proof";
 import { useEffect, useRef, useState } from "react";
 import { Rich, ago, copyText, plain } from "@/components/Cards";
 import type { Source } from "@/lib/sources";
@@ -262,6 +263,7 @@ export function AskChat({ topic, setTopic, prefs, onBack, onUsed, onUpgrade, usa
                     <div className="chat-meta">
                       <button className="btn small" onClick={() => copy(x)}>{copied === x.t ? "Copied ✓" : "Copy"}</button>
                       <WriteFeedback kind="ask" text={`Q: ${x.q}\nA: ${plain(x.a)}`} wide />
+                      <Proof text={x.a} mode="back" />
                       {x.sources.map((s) => (
                         <a key={s.url} href={s.url} target="_blank" rel="noreferrer">↗ {s.title}{s.age ? <span className="age"> · {ago(s.age)}</span> : null}</a>
                       ))}
