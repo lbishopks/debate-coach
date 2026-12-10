@@ -29,11 +29,19 @@ export function textAndSources(content: Anthropic.Beta.Messages.BetaContentBlock
     }
   }
   if (sources.length === 0) {
-    for (const block of content) {
-      if (block.type === "web_search_tool_result" && Array.isArray(block.content)) {
-        for (const r of block.content.slice(0, 3)) add(r.url, r.title);
+    // No citations: show the top search results, wherever they sit (plain search results, or
+    // results the AI filtered with code).
+    const walk = (v: unknown, depth: number) => {
+      if (!v || typeof v !== "object" || depth > 6 || sources.length >= 3) return;
+      if (Array.isArray(v)) return v.forEach((x) => walk(x, depth + 1));
+      const o = v as Record<string, unknown>;
+      if (typeof o.url === "string" && /^https?:\/\//.test(o.url)) {
+        if (typeof o.page_age === "string") ages.set(o.url, o.page_age);
+        add(o.url, typeof o.title === "string" ? o.title : null);
       }
-    }
+      for (const k of Object.keys(o)) if (typeof o[k] === "object") walk(o[k], depth + 1);
+    };
+    for (const block of content) if (block.type !== "text" && block.type !== "server_tool_use") walk(block, 0);
   }
   return { text, sources: sources.slice(0, max) };
 }

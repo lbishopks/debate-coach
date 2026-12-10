@@ -6,6 +6,7 @@ import { PinButton, usePin } from "@/components/Pins";
 import type { SourceCheck } from "@/lib/sourcecheck";
 import { AdjustButton, AdjustChips, useAdjustable } from "@/components/Adjust";
 import { ProofIcon, ProofPanel, useProof } from "@/components/Proof";
+import { AskAboutButton } from "@/components/AskAbout";
 
 export type Fact = { claim: string; verdict: string; key?: string; date?: string; why: string; sources: { title: string; url: string; age?: string }[]; src?: SourceCheck; url?: string };
 
@@ -75,6 +76,7 @@ export function CopyCard({ kind, text: original, small, best, alt, forceCopied, 
       {adj.adjusted && <div className="adj-tag">✎ {adj.how}</div>}
     </button>
     <span className="card-actions">
+      <AskAboutButton text={text} label={label ?? kind ?? "Answer"} />
       {proof.on && <ProofIcon p={proof} />}
       {adj.on && <AdjustButton open={adj.open} onClick={adj.toggle} />}
       <PinButton text={text} kind={label ?? kind} />

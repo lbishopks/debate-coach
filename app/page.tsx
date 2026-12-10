@@ -10,6 +10,7 @@ import { CopyCard, FactResult, Rich, ScorecardView, type ScorecardData, Sheet, S
 import { FeedbackProvider, Vote } from "@/components/Feedback";
 import { AdjustButton, AdjustChips, AdjustProvider } from "@/components/Adjust";
 import { Proof, ProofProvider } from "@/components/Proof";
+import { AskAboutButton, AskAboutProvider, type AskAboutItem } from "@/components/AskAbout";
 import { BigAnswer, CHANNEL, type BigState, liveParse } from "@/components/BigAnswer";
 import { type Pin, PinButton, PinProvider, PinnedStrip } from "@/components/Pins";
 import { Landing } from "@/components/Landing";
@@ -305,6 +306,8 @@ export default function Home() {
   // ----- Bookmarked subjects (saved to the account; kept in this browser too for instant start) -----
   type Star = { topic: string; side: string };
   const [starsRaw, setStarsRaw] = useSaved("dc.stars", "[]");
+  // "💬 Ask about this": the item being asked about, shown in a chat over the current screen.
+  const [aboutItem, setAboutItem] = useState<AskAboutItem | null>(null);
   const stars: Star[] = (() => {
     try {
       const v = JSON.parse(starsRaw);
@@ -1506,6 +1509,12 @@ export default function Home() {
   const fbCtx = { topic, tone: prefs.tone, style: prefs.style };
   // Context for "Adjust it" (rewrite an answer shorter, harsher, funnier, or the user's own way).
   const adjCtx = { topic, side, prefs, onUpgrade: () => showPlans("Changing answers is part of live help on Mid and Premium.") };
+  const aboutCtx = { open: setAboutItem };
+  const aboutOverlay = () => aboutItem && (
+    <div className="ask-overlay" role="dialog" aria-label="Ask about this">
+      <AskChat key={aboutItem.text} about={aboutItem} topic={topic} setTopic={setTopic} prefs={prefs} onBack={() => setAboutItem(null)} onUsed={refreshMe} onUpgrade={() => { setAboutItem(null); showPlans(); }} usage={usageLine} />
+    </div>
+  );
   const proofCtx = { topic, onUsed: refreshMe, onUpgrade: () => showPlans("Proof with real sources uses your fact checks. Get more on Mid and Premium.") };
 
   // ================= SCREENS =================
@@ -1879,7 +1888,7 @@ export default function Home() {
 
   if (screen === "fact") {
     return (
-      <FeedbackProvider value={fbCtx}><AdjustProvider value={adjCtx}>
+      <FeedbackProvider value={fbCtx}><AdjustProvider value={adjCtx}><ProofProvider value={proofCtx}><AskAboutProvider value={aboutCtx}>
       <div className="wrap" style={{ maxWidth: 640 }}>
         <header>
           <button className="link" onClick={() => setScreen("setup")}>← Back</button>
@@ -1909,7 +1918,8 @@ export default function Home() {
           <button className="link" onClick={() => setScreen("ask")}>💬 Have a question instead? Ask anything</button>
         </div>
       </div>
-      </AdjustProvider></FeedbackProvider>
+      {aboutOverlay()}
+      </AskAboutProvider></ProofProvider></AdjustProvider></FeedbackProvider>
     );
   }
 
@@ -2138,7 +2148,7 @@ export default function Home() {
   );
 
   return (
-    <FeedbackProvider value={fbCtx}><AdjustProvider value={adjCtx}><ProofProvider value={proofCtx}>
+    <FeedbackProvider value={fbCtx}><AdjustProvider value={adjCtx}><ProofProvider value={proofCtx}><AskAboutProvider value={aboutCtx}>
     <PinProvider value={pinCtx}>
     {howOpen && <HowItWorks overlay doneLabel="Back to my debate" onDone={() => setHowOpen(false)} />}
     <div className="cl-wrap" onClickCapture={() => { if (dgAvailable) warmAudio(); }} onTouchEndCapture={() => { if (dgAvailable) warmAudio(); }}>
@@ -2381,7 +2391,7 @@ export default function Home() {
               <div key={`a${a.id}`} className="cl-msg ai ask-adj">
                 {askCard(a)}
                 {a.how && <div className="adj-tag">✎ {a.how}</div>}
-                <div className="proof-host"><Proof text={a.answer} mode="back" /></div>
+                <div className="proof-host"><Proof text={a.answer} mode="back" /><AskAboutButton text={a.answer} label="Answer" pill /></div>
                 <AdjustButton open={adjAsk === a.id} onClick={() => setAdjAsk(adjAsk === a.id ? 0 : a.id)} />
                 {adjAsk === a.id && (
                   <AdjustChips
@@ -2428,7 +2438,7 @@ export default function Home() {
                 ))}
               </div>
             )}
-            <div className="tf-they proof-host"><span>They said</span> {card.they} <Proof text={card.they} mode="refute" /></div>
+            <div className="tf-they proof-host"><span>They said</span> {card.they} <Proof text={card.they} mode="refute" /> <AskAboutButton text={card.they} label="What they said" pill small /></div>
             {card.err ? (
               <div className="error">{card.err} <button className="link" onClick={() => rebut(card.they)}>Try again</button></div>
             ) : (
@@ -2441,7 +2451,7 @@ export default function Home() {
                 )}
               </button>
             )}
-            {card.kill && !card.streaming && !card.err && <div className="proof-host tf-proof"><Proof key={card.id} text={card.kill} mode="back" /></div>}
+            {card.kill && !card.streaming && !card.err && <div className="proof-host tf-proof"><Proof key={card.id} text={card.kill} mode="back" /><AskAboutButton text={card.kill} label="Say this" pill /></div>}
             {card.kill && !card.streaming && !card.err && (
               <AdjustChips
                 key={card.id}
@@ -2461,6 +2471,9 @@ export default function Home() {
               <button className="tf-corner" onClick={() => { copyText(plain(card.corner!)); markUsed(card.corner!, "Corner question"); }}>
                 <span className="tf-corner-tag">🪤 Corner them</span> <Rich text={card.corner} />
               </button>
+            )}
+            {card.corner && (
+              <div className="proof-host tf-corner-ask"><AskAboutButton text={card.corner} label="Corner them question" pill small /></div>
             )}
             {!!card.extra?.length && (
               <ul className="tf-extra">{card.extra.map((x, i) => <li key={i}><Rich text={x} /></li>)}</ul>
@@ -2577,6 +2590,7 @@ export default function Home() {
       </footer>
     </div>
     </PinProvider>
-    </ProofProvider></AdjustProvider></FeedbackProvider>
+    {aboutOverlay()}
+    </AskAboutProvider></ProofProvider></AdjustProvider></FeedbackProvider>
   );
 }

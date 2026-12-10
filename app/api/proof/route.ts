@@ -108,7 +108,9 @@ export async function POST(req: Request) {
     const out = parseProof(content, mode);
     // Belt and braces: drop any page the user already turned down.
     if (exclude.length) for (const c of out.claims) c.sources = c.sources.filter((x) => !exclude.includes(x.url));
-    await logAi(who.uid, "proof", { mode, text }, out);
+    // Which kinds of blocks came back and how many citations, to debug missing sources.
+    const shape = content.map((b) => (b.type === "text" ? `text(${b.citations?.length ?? 0})` : b.type)).join(" ");
+    await logAi(who.uid, "proof", { mode, text, shape }, out);
     // Nothing to check, or no real source found: don't use up a fact check.
     if (!out.claims.some((c) => c.sources.length)) await refund(who.uid, "fact").catch(console.error);
     else if (!exclude.length) await redis().set(key, out, { ex: KEEP_SECONDS }).catch(console.error);
