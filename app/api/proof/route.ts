@@ -6,6 +6,7 @@ import { allow, whoIs } from "@/lib/guard";
 import { parseProof, type ProofMode, type ProofResult } from "@/lib/proof";
 import { LIVE_MODEL, clip, costOf, errorResponse, getClient, isDemo } from "@/lib/server";
 import { addCost, rateLimit, redis, refund } from "@/lib/store";
+import { SEARCH_RULES, searchErrors } from "@/lib/sources";
 
 export const maxDuration = 60;
 
@@ -90,8 +91,8 @@ export async function POST(req: Request) {
         model: LIVE_MODEL,
         max_tokens: 3000,
         output_config: { effort: "low" },
-        system: `${mode === "back" ? BACK : REFUTE}\nToday is ${new Date().toDateString()}.`,
-        tools: [{ type: "web_search_20260318", name: "web_search", max_uses: 4 }],
+        system: `${mode === "back" ? BACK : REFUTE}\n${SEARCH_RULES}\nToday is ${new Date().toDateString()}.`,
+        tools: [{ type: "web_search_20260318", name: "web_search", max_uses: 6 }],
         messages,
       });
       spent += costOf(res.model, res.usage);
@@ -110,7 +111,7 @@ export async function POST(req: Request) {
     if (exclude.length) for (const c of out.claims) c.sources = c.sources.filter((x) => !exclude.includes(x.url));
     // Which kinds of blocks came back and how many citations, to debug missing sources.
     const shape = content.map((b) => (b.type === "text" ? `text(${b.citations?.length ?? 0})` : b.type)).join(" ");
-    await logAi(who.uid, "proof", { mode, text, shape }, out);
+    await logAi(who.uid, "proof", { mode, text, shape, searchErrors: searchErrors(content) }, out);
     // Nothing to check, or no real source found: don't use up a fact check.
     if (!out.claims.some((c) => c.sources.length)) await refund(who.uid, "fact").catch(console.error);
     else if (!exclude.length) await redis().set(key, out, { ex: KEEP_SECONDS }).catch(console.error);

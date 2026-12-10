@@ -5,7 +5,7 @@ import { cleanPrefs, factStyleText } from "@/lib/prefs";
 import { SMART_MODEL, clip, costOf, errorResponse, getClient, isDemo } from "@/lib/server";
 import { allow } from "@/lib/guard";
 import { addCost, refund } from "@/lib/store";
-import { textAndSources } from "@/lib/sources";
+import { SEARCH_RULES, textAndSources } from "@/lib/sources";
 
 export const maxDuration = 60;
 
@@ -53,6 +53,7 @@ export async function POST(req: Request) {
     ];
     let res: Anthropic.Beta.Messages.BetaMessage | null = null;
     let spent = 0;
+    const all: Anthropic.Beta.Messages.BetaContentBlock[] = []; // every round's blocks, for sources
     for (let i = 0; i < 3; i++) {
       res = await client.beta.messages.create({
         model: SMART_MODEL,
@@ -60,11 +61,12 @@ export async function POST(req: Request) {
         betas: ["server-side-fallback-2026-07-01"],
         fallbacks: "default",
         output_config: { effort: "low" },
-        system: [SYSTEM, `Today is ${new Date().toDateString()}.`, factStyleText(prefs)].filter(Boolean).join("\n"),
-        tools: [{ type: "web_search_20260318", name: "web_search", max_uses: 3 }],
+        system: [SYSTEM, SEARCH_RULES, `Today is ${new Date().toDateString()}.`, factStyleText(prefs)].filter(Boolean).join("\n"),
+        tools: [{ type: "web_search_20260318", name: "web_search", max_uses: 4 }],
         messages,
       });
       spent += costOf(res.model, res.usage);
+      all.push(...res.content);
       if (res.stop_reason !== "pause_turn") break;
       messages.push({ role: "assistant", content: res.content });
     }
@@ -75,7 +77,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "The AI couldn't check that one." }, { status: 422 });
     }
 
-    const { text, sources } = textAndSources(res.content);
+    const { text, sources } = textAndSources(all);
     await logAi(who.uid, "factcheck", { claim }, { answer: text, sources });
     return NextResponse.json({ ...parse(text), sources });
   } catch (err) {

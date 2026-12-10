@@ -25,7 +25,9 @@ export const plain = (t: string) => t.replace(/\*\*/g, "");
 /** "3 hours ago", "2 days ago", or the date. */
 export function ago(s?: string) {
   if (!s) return "";
-  const t = Date.parse(s);
+  // The search sometimes gives the age as "1752 days ago": show old pages as a month and year.
+  const d = s.match(/^(\d+) days? ago$/);
+  const t = d ? Date.now() - Number(d[1]) * 864e5 : Date.parse(s);
   if (Number.isNaN(t)) return s;
   const h = (Date.now() - t) / 3.6e6;
   if (h < 1) return "just now";

@@ -45,3 +45,19 @@ export function textAndSources(content: Anthropic.Beta.Messages.BetaContentBlock
   }
   return { text, sources: sources.slice(0, max) };
 }
+
+/** Why searches failed, if any did (e.g. "max_uses_exceeded", "too_many_requests"). For the owner log. */
+export function searchErrors(content: Anthropic.Beta.Messages.BetaContentBlock[]) {
+  const out: string[] = [];
+  for (const b of content) {
+    if (b.type === "web_search_tool_result" && !Array.isArray(b.content)) out.push(b.content.error_code);
+  }
+  return out;
+}
+
+/** Added to every prompt that searches, so a failed or used-up search never turns into "my search stopped working". */
+export const SEARCH_RULES = `About web search:
+- Plan your searches: use specific queries (names, years, "statistics", "report") so each search counts. You have a limited number.
+- If a search returns an error, or you run out of searches, do NOT say your search stopped working or failed. Answer with the results you already have and cite them. If you truly found nothing for a number, say "I couldn't find a reliable figure for that" and point to who publishes it.
+- Give real figures with their source and date whenever the results have them.
+- Report numbers accurately and neutrally, even when they cut against the user's side. Then help the user's side honestly: the strongest true framing, what the numbers leave out, and how definitions change the count.`;
