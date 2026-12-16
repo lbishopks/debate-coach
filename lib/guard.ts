@@ -7,7 +7,7 @@ import { isDisabled, switches } from "@/lib/flags";
 import { acceptedTerms } from "@/lib/legal";
 import { COMEBACKS_PER_MINUTE, PLANS, type Meter, type Plan } from "@/lib/plans";
 import { headers } from "next/headers";
-import { addCost, chargeLive, consume, freeUseByIp, getUsage, rateLimit, spentToday } from "@/lib/store";
+import { addCost, chargeLive, consume, freeUseByIp, getUsage, rateLimit, redis, spentToday } from "@/lib/store";
 
 // App-wide safety net: once all users together cost the daily limit (UTC), paid AI features
 // pause until midnight UTC. Default from DAILY_SPEND_LIMIT in Vercel ($25); the control panel can change it.
@@ -17,6 +17,17 @@ const FREE_PER_IP = 2;
 const DEEPGRAM_PER_MIN = 0.0068; // dollars: Deepgram nova-3 streaming $0.0048 + speaker detection (diarization) $0.0020
 
 export type Who = { uid: string; plan: Plan };
+
+/** Remembers for a few minutes whether this user is listening through Deepgram. */
+const DEEPGRAM_FLAG_SECONDS = 150; // a little over two keepalives
+const dgKey = (uid: string) => `dg:on:${uid}`;
+async function setDeepgramInUse(uid: string, on: boolean) {
+  if (on) await redis().set(dgKey(uid), 1, { ex: DEEPGRAM_FLAG_SECONDS });
+  else await redis().del(dgKey(uid));
+}
+async function deepgramInUse(uid: string) {
+  return Boolean(await redis().get(dgKey(uid)));
+}
 
 const deny = (error: string, status: number, extra: object = {}) =>
   NextResponse.json({ error, ...extra }, { status });
@@ -54,7 +65,7 @@ const WHAT: Record<Meter, string> = { live: "live help", fact: "fact checks", pr
  * For fact checks and prep: uses one from this month's allowance.
  * For live help: charges the live minutes used since the last live request (see chargeLive).
  */
-export async function allow(m: Meter, opts: { chargeTime?: boolean } = {}): Promise<Who | NextResponse> {
+export async function allow(m: Meter, opts: { chargeTime?: boolean; deepgram?: boolean } = {}): Promise<Who | NextResponse> {
   const who = await whoIs();
   if (who instanceof NextResponse) return who;
   const { uid, plan } = who;
@@ -86,10 +97,14 @@ export async function allow(m: Meter, opts: { chargeTime?: boolean } = {}): Prom
       }
       // Background preloads (e.g. the playbook on the setup screen) don't use live minutes; their AI cost still counts.
       if (opts.chargeTime === false) return who;
+      // Callers that know whether this user listens through Deepgram (the listening token and the
+      // once-a-minute keepalive) say so; the answer is remembered for a few minutes.
+      if (opts.deepgram !== undefined) await setDeepgramInUse(uid, opts.deepgram);
       const minutes = await chargeLive(uid, limit);
       if (minutes === null) return deny("You've used all your live hours this month.", 402, { upgrade: plan.id !== "premium" });
-      // Count listening cost for every live minute when speaker-aware listening is switched on.
-      if (minutes && process.env.DEEPGRAM_API_KEY) await addCost(uid, minutes * DEEPGRAM_PER_MIN);
+      // Count listening cost only for minutes this user actually streams to Deepgram, not when
+      // their browser falls back to its own built-in listening.
+      if (minutes && process.env.DEEPGRAM_API_KEY && (await deepgramInUse(uid))) await addCost(uid, minutes * DEEPGRAM_PER_MIN);
       return who;
     }
     if ((await consume(uid, m, limit)) === null) {
