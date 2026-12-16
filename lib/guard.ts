@@ -21,9 +21,10 @@ export type Who = { uid: string; plan: Plan };
 /** Remembers for a few minutes whether this user is listening through Deepgram. */
 const DEEPGRAM_FLAG_SECONDS = 150; // a little over two keepalives
 const dgKey = (uid: string) => `dg:on:${uid}`;
-async function setDeepgramInUse(uid: string, on: boolean) {
-  if (on) await redis().set(dgKey(uid), 1, { ex: DEEPGRAM_FLAG_SECONDS });
-  else await redis().del(dgKey(uid));
+// Only ever switched on (it runs out by itself), so a second tab using the browser's own listening
+// can't switch it off while another tab is still streaming to Deepgram.
+async function markDeepgramInUse(uid: string) {
+  await redis().set(dgKey(uid), 1, { ex: DEEPGRAM_FLAG_SECONDS });
 }
 async function deepgramInUse(uid: string) {
   return Boolean(await redis().get(dgKey(uid)));
@@ -97,9 +98,9 @@ export async function allow(m: Meter, opts: { chargeTime?: boolean; deepgram?: b
       }
       // Background preloads (e.g. the playbook on the setup screen) don't use live minutes; their AI cost still counts.
       if (opts.chargeTime === false) return who;
-      // Callers that know whether this user listens through Deepgram (the listening token and the
-      // once-a-minute keepalive) say so; the answer is remembered for a few minutes.
-      if (opts.deepgram !== undefined) await setDeepgramInUse(uid, opts.deepgram);
+      // Callers that see this user listening through Deepgram (the listening token and the
+      // once-a-minute keepalive) say so; that is remembered for a few minutes.
+      if (opts.deepgram) await markDeepgramInUse(uid);
       const minutes = await chargeLive(uid, limit);
       if (minutes === null) return deny("You've used all your live hours this month.", 402, { upgrade: plan.id !== "premium" });
       // Count listening cost only for minutes this user actually streams to Deepgram, not when
