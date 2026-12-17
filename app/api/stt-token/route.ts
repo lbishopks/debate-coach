@@ -5,7 +5,8 @@ import { rateLimit } from "@/lib/store";
 // Hands the browser a short-lived Deepgram token (the real key never leaves the server).
 // If DEEPGRAM_API_KEY isn't set, the app falls back to the browser's built-in listening.
 export async function POST() {
-  const who = await allow("live");
+  // Asking for a listening token means this browser listens through Deepgram.
+  const who = await allow("live", { deepgram: Boolean(process.env.DEEPGRAM_API_KEY) });
   if (who instanceof NextResponse) return who;
   // A token is only needed to (re)connect. The live screen keeps one ready (refreshed every few
   // minutes) so the mic starts instantly on a tap, and hold-to-listen connects often.
