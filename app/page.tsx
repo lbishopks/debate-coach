@@ -123,6 +123,18 @@ export default function Home() {
   return <HomeApp />;
 }
 
+/** One-tap side picks for the current topic. */
+function SideChips({ opts, side, onPick }: { opts: string[]; side: string; onPick: (s: string) => void }) {
+  if (!opts.length) return null;
+  return (
+    <div className="chips side-chips">
+      {opts.map((o) => (
+        <button key={o} type="button" className={`chip ${side.trim().toLowerCase() === o.toLowerCase() ? "on" : ""}`} onClick={() => onPick(o)}>{o}</button>
+      ))}
+    </div>
+  );
+}
+
 function HomeApp() {
   const { isLoaded, isSignedIn } = useAuth();
   const clerk = useClerk();
@@ -156,6 +168,24 @@ function HomeApp() {
   }, []);
   const [topic, setTopic] = useSaved("dc.topic", "");
   const [side, setSide] = useSaved("dc.side", "");
+  // The AI argues for `side`, so the app always needs one. sideGuess: the AI filled it in from what was said
+  // (shown so the user can confirm or fix it). sideOpts: two one-tap positions for the current topic.
+  const [sideGuess, setSideGuess] = useState(false);
+  const heardSideRef = useRef(""); // the AI's guess of the side for a topic change waiting for the user's OK
+  const [sideErr, setSideErr] = useState(false);
+  const [sideOpts, setSideOpts] = useState<{ topic: string; sides: string[] }>({ topic: "", sides: [] });
+  const pickSide = (s: string) => { setSide(s); setSideGuess(false); setSideErr(false); };
+  useEffect(() => {
+    const t = topic.trim();
+    if (!t || t.toLowerCase() === sideOpts.topic.toLowerCase()) return;
+    const id = setTimeout(() => {
+      api<{ sides: string[] }>("/api/sides", { topic: t })
+        .then((d) => setSideOpts({ topic: t, sides: d.sides ?? [] }))
+        .catch(() => setSideOpts({ topic: t, sides: [] }));
+    }, 700);
+    return () => clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [topic]);
   const [every, setEvery] = useSaved("dc.every", "15");
   // "ask": it listens for context and answers what the user asks or types (default).
   // "auto": it also sends comebacks and talking points on its own as they talk.
@@ -195,7 +225,7 @@ function HomeApp() {
    * Switch subject instantly. Listening keeps going. Speech from before the switch is no longer
    * sent (`keepMs` keeps the last few seconds, for switches the AI noticed from what was just said).
    */
-  const switchTopic = (t: string, newSide?: string, keepMs = 0) => {
+  const switchTopic = (t: string, newSide?: string, keepMs = 0, guessSide = "") => {
     t = t.trim();
     if (!t || norm(t) === norm(topic)) return;
     cutRef.current = Date.now() - keepMs;
@@ -207,7 +237,9 @@ function HomeApp() {
     setRecentRaw(JSON.stringify(list.slice(0, 6)));
     setSwitched({ from: topic, side });
     setTopic(t);
-    setSide(newSide ?? remembered ?? "");
+    const nextSide = newSide ?? remembered ?? guessSide ?? "";
+    setSide(nextSide);
+    setSideGuess(!newSide && !remembered && Boolean(guessSide));
     setHeardTopic("");
     setQuickTopic(null);
     newSubjectRef.current = false; // a subject was picked: stop waiting for words
@@ -221,7 +253,7 @@ function HomeApp() {
     return () => clearTimeout(id);
   }, [switched]);
 
-  const onTopicHeard = (t?: string) => {
+  const onTopicHeard = (t?: string, guessSide = "") => {
     if (!t || norm(t) === norm(topic) || dismissedRef.current.has(norm(t))) return;
     // Ignore rewordings of the current topic ("Gun control" vs "Gun control laws"):
     // most of the new topic's main words are already in the old one.
@@ -229,8 +261,11 @@ function HomeApp() {
     const old = new Set(norm(topic).split(" ").filter((w) => w.length > 3).map(stem));
     const fresh = norm(t).split(" ").filter((w) => w.length > 3).map(stem);
     if (topic && fresh.length && fresh.filter((w) => old.has(w)).length / fresh.length > 0.5) return;
-    if (autoTopic) switchTopic(t, undefined, 20_000);
-    else setHeardTopic(t);
+    if (autoTopic) switchTopic(t, undefined, 20_000, guessSide);
+    else {
+      heardSideRef.current = guessSide;
+      setHeardTopic(t);
+    }
   };
 
   // ----- Listening + comebacks -----
@@ -464,7 +499,7 @@ function HomeApp() {
       setLiveErr("");
       try {
         const earlier = claimsRef.current.slice(-15);
-        const data = await api<{ comebacks: Comeback[]; claim?: string; points?: string[]; topic_now?: string } & Coach>("/api/comebacks", { transcript, topic, side, prefs, warmup, newSubject, earlier });
+        const data = await api<{ comebacks: Comeback[]; claim?: string; points?: string[]; topic_now?: string; side_now?: string } & Coach>("/api/comebacks", { transcript, topic, side, prefs, warmup, newSubject, earlier });
         if (gen !== subjectGenRef.current) return; // the subject changed while this was running
         if (data.points?.length) {
           setPoints(data.points);
@@ -490,8 +525,13 @@ function HomeApp() {
             // The user said the subject changed: take the AI's new subject without second-guessing it.
             if (norm(data.topic_now) !== norm(topic)) skipWarmupRef.current = true;
             dismissedRef.current.delete(norm(data.topic_now));
-            switchTopic(data.topic_now, undefined, 20_000);
-          } else onTopicHeard(data.topic_now);
+            switchTopic(data.topic_now, undefined, 20_000, data.side_now);
+          } else onTopicHeard(data.topic_now, data.side_now);
+          // No side yet: take the AI's read of it from what the user said, and show it so they can fix it.
+          if (!side.trim() && data.side_now?.trim() && (!data.topic_now || norm(data.topic_now) === norm(topic))) {
+            setSide(data.side_now.trim());
+            setSideGuess(true);
+          }
         }
       } catch (e) {
         setLiveErr((e as Error).message);
@@ -811,6 +851,11 @@ function HomeApp() {
   }, [screen, topic, auto]);
 
   const goLive = () => {
+    if (!side.trim()) {
+      setSideErr(true);
+      document.getElementById("side-input")?.focus();
+      return;
+    }
     if (me && me.limits.live <= 0) return showPlans("Start your 3-day trial to go live.");
     if (me && liveLeft <= 0) return showPlans("You've used all your live hours this month. They reset on the 1st.");
     startHistory();
@@ -1795,7 +1840,7 @@ function HomeApp() {
         </header>
         <h1 className="screen-title">What are you debating?</h1>
         <ol className="setup-steps">
-          <li><b>Pick a topic</b> and your side.</li>
+          <li><b>Pick a topic</b> and <b>tell it your side</b>. The AI argues for it.</li>
           <li>Tap <b>Go live</b>. Keep this device next to the one you debate on.</li>
           <li>When they make a point, <b>tap it</b> and say the 🎯 line.</li>
         </ol>
@@ -1836,9 +1881,13 @@ function HomeApp() {
             </div>
             {stars.length === 0 && topic.trim() && <p className="hint" style={{ margin: "6px 0 0" }}>Tap ☆ to bookmark this subject for one-tap access.</p>}
           </div>
-          <div>
-            <label>Your side</label>
-            <input value={side} onChange={(e) => setSide(e.target.value)} placeholder="e.g. Yes, God exists" />
+          <div className={sideErr ? "side-need" : ""}>
+            <label>Your side: what do you want to prove?</label>
+            <SideChips opts={sideOpts.topic.toLowerCase() === topic.trim().toLowerCase() ? sideOpts.sides : []} side={side} onPick={pickSide} />
+            <input id="side-input" value={side} onChange={(e) => pickSide(e.target.value)} placeholder="Write it as a statement, e.g. God exists" />
+            <p className={sideErr ? "error" : "hint"} style={{ margin: "6px 0 0" }}>
+              {sideErr ? "Tell the AI your side first. It argues for exactly this, every time." : "The AI argues only for this side and brings the evidence for it."}
+            </p>
           </div>
 
           <button className="btn big primary" onClick={goLive} style={{ marginTop: 16 }}>
@@ -2348,7 +2397,7 @@ function HomeApp() {
           <button className="cl-icon" onClick={() => setDrawer(true)} title="Menu" aria-label="Menu">☰</button>
           <button className="cl-topic" onClick={() => togglePanel("topic")}>
             <b>{topic || "Live debate"}</b>
-            <span>{side ? `You: ${side}` : "✎ topic"}{me && me.limits.live > 0 ? ` · ${hours(Math.max(0, liveLeft))} left` : ""} · change</span>
+            <span className={side.trim() ? "" : "side-missing"}>{side.trim() ? `You argue: ${side}` : "⚠ Set your side"}{me && me.limits.live > 0 ? ` · ${hours(Math.max(0, liveLeft))} left` : ""} · change</span>
           </button>
           {meterNow && (
             <span className={`cl-meter ${meterNow.winning! >= 55 ? "up" : meterNow.winning! <= 45 ? "down" : ""}`} title="How much you're winning right now">
@@ -2372,7 +2421,8 @@ function HomeApp() {
                   </div>
                   <div>
                     <label>Your side</label>
-                    <input value={side} onChange={(e) => setSide(e.target.value)} placeholder="e.g. Against" />
+                    <input value={side} onChange={(e) => pickSide(e.target.value)} placeholder="e.g. Guns should be banned" />
+                    <SideChips opts={sideOpts.topic.toLowerCase() === topic.trim().toLowerCase() ? sideOpts.sides : []} side={side} onPick={pickSide} />
                   </div>
                 </div>
                 <button className="btn primary" onClick={() => setPanel("")}>Done</button>
@@ -2454,10 +2504,27 @@ function HomeApp() {
             )}
           </div>
         )}
+        {(!side.trim() || sideGuess) && (
+          <div className="side-banner">
+            {!side.trim() ? (
+              <>
+                <span><b>Which side are you on?</b> The AI argues for it.</span>
+                <SideChips opts={sideOpts.topic.toLowerCase() === topic.trim().toLowerCase() ? sideOpts.sides : []} side={side} onPick={pickSide} />
+                <button className="link" onClick={() => setPanel("topic")}>✎ Type it</button>
+              </>
+            ) : (
+              <>
+                <span>I think you&apos;re arguing: <b>{side}</b></span>
+                <button className="btn small teal" onClick={() => setSideGuess(false)}>✓ Right</button>
+                <button className="link" onClick={() => setPanel("topic")}>Change</button>
+              </>
+            )}
+          </div>
+        )}
         {heardTopic && (
           <div className="topic-heard">
             <span>Sounds like the topic changed:</span>
-            <button className="btn small teal" onClick={() => switchTopic(heardTopic)}>Switch to “{heardTopic}”</button>
+            <button className="btn small teal" onClick={() => switchTopic(heardTopic, undefined, 0, heardSideRef.current)}>Switch to “{heardTopic}”</button>
             <button className="x" onClick={() => { dismissedRef.current.add(norm(heardTopic)); setHeardTopic(""); }} title="No, keep the topic">×</button>
           </div>
         )}

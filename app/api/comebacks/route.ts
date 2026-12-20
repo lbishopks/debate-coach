@@ -22,6 +22,9 @@ const Comebacks = z.object({
   topic_now: z
     .string()
     .describe("The subject being argued in the latest part of the transcript, 2-6 words, e.g. 'Gun control' or 'Does God exist?'"),
+  side_now: z
+    .string()
+    .describe("The debater's position on topic_now as a plain statement under 10 words, e.g. 'Abortion should be legal'. The given side when it still fits, otherwise inferred from their ME lines and views."),
   kill_shot: z.string().describe("The single strongest line to say right now, under 20 words, spoken style, with its evidence, key word in **bold**"),
   fallacy: z.object({
     name: z.string().describe("Name of the logical fallacy in the opponent's latest claim, 1-3 words (e.g. Strawman). Empty if there is no clear fallacy."),
@@ -59,6 +62,7 @@ Rules:
 - gotchas: 2 short questions that force the opponent to commit or concede, ideally built on a fact you just gave. No yes/no traps that are easy to dodge.
 - winning: an honest read of who is ahead from the transcript (0 = losing badly, 50 = even, 100 = winning clearly). Use 50 if there is too little to judge.
 - push: the opponent's weakest spot or the debater's strongest unanswered point or fact to press next.
+- side_now: the debater's position on the subject being argued now, written as a plain statement (not "Yes" or "For"). If "My side" is given and the subject hasn't changed, restate it as a statement. If not given or the subject changed, infer it from what the debater (ME) said and their views.
 - topic_now: a short name for the subject being argued right now. Judge by the LAST few lines, not the whole transcript: if the last lines argue a different subject than the given topic, name the new subject, even if earlier lines were on the given topic. Only repeat the given topic exactly when the last lines are still on it.`;
 
 const NEW_SUBJECT = `The debater just tapped "New subject": the subject being argued has CHANGED. The given topic is the OLD subject; do not use it.
@@ -124,6 +128,7 @@ export async function POST(req: Request) {
       claim: res.parsed_output.claim,
       points: res.parsed_output.points.slice(0, 3),
       topic_now: res.parsed_output.topic_now,
+      side_now: (o.side_now ?? "").trim().slice(0, 120),
       kill_shot: o.kill_shot,
       fallacy: o.fallacy.name.trim() && o.fallacy.counter.trim() ? o.fallacy : null,
       contradiction: o.contradiction.callout.trim() && o.contradiction.then.trim() ? o.contradiction : null,
