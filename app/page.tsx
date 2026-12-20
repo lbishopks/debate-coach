@@ -107,7 +107,7 @@ export default function Home() {
   const [planNote, setPlanNote] = useState("");
   const [billingBusy, setBillingBusy] = useState("");
   const [pickedPlan, setPickedPlan] = useState("");
-  // Terms of Service + Privacy Policy: must be accepted (again whenever they change) before anything else.
+  // Finish signing up: contact details + Terms of Service and Privacy Policy (again whenever they change), before anything else.
   const [terms, setTerms] = useState<{ accepted: boolean; version: string } | null>(null);
   const termsOk = terms?.accepted === true;
   useEffect(() => {
@@ -116,7 +116,7 @@ export default function Home() {
       return;
     }
     // If the check fails, show the accept screen anyway (fail closed); agreeing there retries.
-    fetch("/api/terms", { cache: "no-store" })
+    fetch("/api/profile", { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : { accepted: false, version: "" }))
       .catch(() => ({ accepted: false, version: "" }))
       .then((d) => setTerms({ accepted: d.accepted === true, version: d.version || "" }));

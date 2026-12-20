@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import FeedbackView, { type FeedbackData } from "@/components/admin/FeedbackView";
+import EmailTab from "@/components/admin/EmailTab";
 import LogsTab from "@/components/admin/LogsTab";
 
 type PlanId = "free" | "mid" | "premium";
@@ -40,13 +41,19 @@ type User = {
   limits: { live: number; fact: number; prep: number };
   costCeiling: number;
   stripeUrl: string | null;
+  contact: Contact | null;
 };
+type Contact = {
+  firstName: string; lastName: string; address: string; address2: string; city: string; state: string; zip: string;
+  phone: string; email: string; marketing: boolean; createdAt: number; marketingAt: number;
+};
+const fmtPhone = (p: string) => { const m = /^\+1(\d{3})(\d{3})(\d{4})$/.exec(p); return m ? `(${m[1]}) ${m[2]}-${m[3]}` : p; };
 type UserPage = { users: User[]; total: number; page: number; perPage: number };
 
 type Switches = { paused: boolean; dailyLimit: number; dailyLimitIsCustom: boolean; defaultDailyLimit: number; log: { t: number; text: string }[] };
 
-type Tab = "overview" | "users" | "logs" | "feedback" | "switches";
-const TABS: [Tab, string][] = [["overview", "Overview"], ["users", "Users"], ["logs", "Logs"], ["feedback", "Feedback"], ["switches", "Switches"]];
+type Tab = "overview" | "users" | "email" | "logs" | "feedback" | "switches";
+const TABS: [Tab, string][] = [["overview", "Overview"], ["users", "Users"], ["email", "Email"], ["logs", "Logs"], ["feedback", "Feedback"], ["switches", "Switches"]];
 
 const money = (n: number) => (n < 0 ? "−" : "") + "$" + Math.abs(n).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const day = (t: number) => new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
@@ -146,7 +153,8 @@ export default function AdminPage() {
         ))}
       </div>
       {tab === "overview" && <OverviewTab call={call} openUsers={() => go("users")} />}
-      {tab === "users" && <UsersTab call={call} openLogs={(id) => { setLogUid(id); go("logs"); }} />}
+      {tab === "users" && <UsersTab call={call} pw={pw} openLogs={(id) => { setLogUid(id); go("logs"); }} />}
+      {tab === "email" && <EmailTab call={call} />}
       {tab === "logs" && <LogsTab call={call} uid={logUid} />}
       {tab === "feedback" && <FeedbackTab call={call} />}
       {tab === "switches" && <SwitchesTab call={call} />}
@@ -276,7 +284,27 @@ function flags(u: User) {
   return f;
 }
 
-function UsersTab({ call, openLogs }: { call: Call; openLogs: (uid: string) => void }) {
+function UsersTab({ call, pw, openLogs }: { call: Call; pw: string; openLogs: (uid: string) => void }) {
+  const [csvBusy, setCsvBusy] = useState(false);
+  const [csvErr, setCsvErr] = useState("");
+  const downloadCsv = async () => {
+    setCsvBusy(true);
+    setCsvErr("");
+    try {
+      const r = await fetch("/api/admin/contacts", { method: "POST", headers: { "x-admin-password": pw }, cache: "no-store" });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "Couldn't download.");
+      const url = URL.createObjectURL(await r.blob());
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `debate-coach-contacts-${new Date().toISOString().slice(0, 10)}.csv`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    } catch (e) {
+      setCsvErr((e as Error).message);
+    } finally {
+      setCsvBusy(false);
+    }
+  };
   const [q, setQ] = useState("");
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(0);
@@ -299,9 +327,11 @@ function UsersTab({ call, openLogs }: { call: Call; openLogs: (uid: string) => v
       <div className="adm-bar">
         <input className="adm-search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search by email or name" />
         <button className="btn small teal" onClick={() => setAdding(true)}>+ Invite</button>
+        <button className="btn small" onClick={downloadCsv} disabled={csvBusy}>{csvBusy ? "Building…" : "⬇ Contacts (CSV)"}</button>
         <Refresh busy={busy} onClick={load} />
       </div>
       {err && <p className="error">{err}</p>}
+      {csvErr && <p className="error">{csvErr}</p>}
       {data && (
         <p className="hint">{data.total} {data.total === 1 ? "user" : "users"}{query ? ` matching “${query}”` : ""}. Newest first. Tap someone to manage them.</p>
       )}
@@ -310,10 +340,12 @@ function UsersTab({ call, openLogs }: { call: Call; openLogs: (uid: string) => v
         {data?.users.map((u) => (
           <button key={u.id} className={`adm-user${openId === u.id ? " on" : ""}`} onClick={() => setOpenId(openId === u.id ? null : u.id)}>
             <div className="adm-user-main">
-              <div className="adm-email">{u.email}</div>
+              <div className="adm-email">{u.contact ? `${u.contact.firstName} ${u.contact.lastName}` : u.email}</div>
+              {u.contact && <div className="hint">{u.email} · {fmtPhone(u.contact.phone)} · {u.contact.city}, {u.contact.state}</div>}
               <div className="hint">Joined {day(u.createdAt)} · active {ago(u.lastActiveAt)}</div>
               <div className="adm-flags">
                 {flags(u).map((f) => <span key={f.text} className={`adm-flag ${f.tone}`}>{f.text}</span>)}
+                {!u.contact && <span className="adm-flag warn">No contact details yet</span>}
               </div>
             </div>
             <div className="adm-user-side">
@@ -380,6 +412,22 @@ function UserPanel({ u, call, onClose, onDone, openLogs }: { u: User; call: Call
           {u.paidPlan ? `Pays for ${PLAN_NAME[u.paidPlan]}${u.cancelling ? " (cancelling)" : ""}.` : "Not paying."}
           {u.gifted ? ` You gave them ${PLAN_NAME[u.gifted]} for free.` : ""}
         </p>
+
+        <h3 className="adm-h3">Contact details</h3>
+        {u.contact ? (
+          <div className="adm-contact">
+            <div><b>{u.contact.firstName} {u.contact.lastName}</b></div>
+            <div><a href={`mailto:${u.email}`}>{u.email}</a></div>
+            <div><a href={`tel:${u.contact.phone}`}>{fmtPhone(u.contact.phone)}</a></div>
+            <div>{u.contact.address}{u.contact.address2 ? `, ${u.contact.address2}` : ""}</div>
+            <div>{u.contact.city}, {u.contact.state} {u.contact.zip}</div>
+            <div className="hint" style={{ marginTop: 4 }}>
+              Offer emails: {u.contact.marketing ? "✓ yes" : "✗ no"} (since {day(u.contact.marketingAt)}) · details given {day(u.contact.createdAt)}
+            </div>
+          </div>
+        ) : (
+          <p className="hint">Not given yet. They&apos;ll be asked the next time they open the app, and can&apos;t use it until they do.</p>
+        )}
 
         <h3 className="adm-h3">This month</h3>
         <Usage label="Live help" used={u.usage.live} limit={u.limits.live} fmt={hrs} />

@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useEffect, useState } from "react";
 import { SignInButton, SignUpButton } from "@clerk/nextjs";
 import { PLANS, type PlanId } from "@/lib/plans";
 import { Rich } from "@/components/Cards";
@@ -29,17 +30,31 @@ const price = (id: PlanId) => (PLANS[id].priceCents === 0 ? "$0" : `$${(PLANS[id
 // After signing up for a paid plan, the app sends them straight to checkout for it.
 const afterSignUp = (id: PlanId) => (id === "free" ? "/" : `/?welcome=1&plan=${id}`);
 
+// Came from an offer email (/?welcome=1&plan=mid) while logged out: keep the offer through logging in,
+// so the app opens payment for that plan afterwards.
+function useOfferUrl() {
+  const [url, setUrl] = useState("/");
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    const plan = q.get("plan");
+    if (q.get("welcome") && (plan === "mid" || plan === "premium")) setUrl(`/?welcome=1&plan=${plan}`);
+  }, []);
+  return url;
+}
+
 function SignUpCta({ label = "Create a free account", plan = "free" as PlanId, className = "btn big primary" }) {
+  const offer = useOfferUrl();
   return (
-    <SignUpButton mode="modal" forceRedirectUrl={afterSignUp(plan)} signInForceRedirectUrl="/">
+    <SignUpButton mode="modal" forceRedirectUrl={plan === "free" ? offer : afterSignUp(plan)} signInForceRedirectUrl={offer}>
       <button className={className}>{label}</button>
     </SignUpButton>
   );
 }
 
 function LogIn({ className = "btn" }: { className?: string }) {
+  const offer = useOfferUrl();
   return (
-    <SignInButton mode="modal" forceRedirectUrl="/" signUpForceRedirectUrl="/">
+    <SignInButton mode="modal" forceRedirectUrl={offer} signUpForceRedirectUrl={offer}>
       <button className={className}>Log in</button>
     </SignInButton>
   );

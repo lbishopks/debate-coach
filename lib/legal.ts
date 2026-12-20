@@ -8,11 +8,11 @@ export const LEGAL = {
   app: "Debate Coach",
   state: "Wyoming",
   email: process.env.NEXT_PUBLIC_LEGAL_EMAIL || "propertymanagmentks@gmail.com",
-  effective: "December 9, 2026",
+  effective: "December 20, 2026",
   logDays: Number(process.env.LOG_RETENTION_DAYS) || 90,
 };
 
-export const TERMS_VERSION = "2026-12-09";
+export const TERMS_VERSION = "2026-12-20";
 
 const key = (uid: string) => `terms:${uid}`;
 
