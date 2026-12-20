@@ -250,18 +250,23 @@ export async function allContacts(): Promise<ContactRow[]> {
   const r = redis();
   const overrides: (string | null)[] = [];
   const disabled: unknown[] = [];
+  const cached: (string | null)[] = [];
   for (let i = 0; i < ids.length; i += 200) {
     const chunk = ids.slice(i, i + 200);
     overrides.push(...(await r.mget<(string | null)[]>(...chunk.map(overrideKey))));
     disabled.push(...(await r.mget<unknown[]>(...chunk.map(disabledKey))));
+    cached.push(...(await r.mget<(string | null)[]>(...chunk.map((id) => `plan:${id}`))));
   }
   return list.map((u, i) => {
     const gift = overrides[i] && overrides[i]! in PLANS ? (overrides[i] as PlanId) : null;
+    // The plan the app saw for them in the last hour, as a backstop if Stripe's list was cut short.
+    const seen = String(cached[i] ?? "").replace(/^live:/, "");
+    const recent = seen in PLANS && seen !== "free" ? (seen as PlanId) : null;
     return {
       id: u.id,
       email: u.primaryEmailAddress?.emailAddress ?? u.emailAddresses[0]?.emailAddress ?? "",
       createdAt: u.createdAt,
-      plan: gift ?? paying.get(u.id)?.plan ?? "free",
+      plan: gift ?? paying.get(u.id)?.plan ?? recent ?? "free",
       disabled: Boolean(disabled[i]) || u.banned,
       contact: contacts[i],
     };
