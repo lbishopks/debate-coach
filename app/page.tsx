@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { onSettingSynced, settingChanged } from "@/lib/syncClient";
-import { UserButton, useAuth, useClerk } from "@clerk/nextjs";
+import { UserButton, useAuth, useClerk, useUser } from "@clerk/nextjs";
+import { EXISTS_PARAM, EXISTS_VALUE, signedUpIntoOldAccount } from "@/lib/signupGuard";
 import AcceptTerms from "@/components/AcceptTerms";
 import Link from "next/link";
 import { SourceCheckButton, looksLikeUrl, type SourceInput } from "@/components/SourceCheck";
@@ -102,7 +103,27 @@ const hours = (min: number) => {
 const money = (cents: number) => (cents ? `$${(cents / 100).toFixed(2).replace(/\.00$/, "")}` : "$0");
 
 
+// Checks, before the app opens, that "Sign up" didn't just log them into an account they already had.
 export default function Home() {
+  const { isLoaded, isSignedIn } = useAuth();
+  const { user } = useUser();
+  const clerk = useClerk();
+  const decided = useRef<Record<string, boolean>>({});
+  let old = false;
+  if (isSignedIn && user) {
+    if (!(user.id in decided.current)) decided.current[user.id] = signedUpIntoOldAccount(user.createdAt);
+    old = decided.current[user.id];
+  }
+  useEffect(() => {
+    if (old) clerk.signOut({ redirectUrl: `/?${EXISTS_PARAM}=${EXISTS_VALUE}` });
+  }, [old, clerk]);
+  if (isLoaded && isSignedIn && (!user || old)) {
+    return <div className="wrap" style={{ maxWidth: 560 }}><p className="hint">{old ? "That email already has an account…" : "Loading…"}</p></div>;
+  }
+  return <HomeApp />;
+}
+
+function HomeApp() {
   const { isLoaded, isSignedIn } = useAuth();
   const clerk = useClerk();
   const [screen, setScreen] = useState<Screen>("setup");

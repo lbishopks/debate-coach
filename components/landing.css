@@ -55,3 +55,9 @@
 .lp-legal { text-align: center; margin: 18px 0 0; }
 .lp-legal a { color: var(--muted); }
 .lp-trial { margin: 0; font-weight: 700; color: var(--accent2); }
+
+/* "That email already has an account" (signed up with Google using an existing email) */
+.lp-exists { margin: 12px 0 0; background: rgba(255,90,90,.12); border: 1px solid var(--bad); border-radius: 12px; padding: 12px 14px;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.lp-exists p { margin: 0; }
+.lp-exists-btns { display: flex; align-items: center; gap: 12px; }
