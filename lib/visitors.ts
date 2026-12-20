@@ -133,12 +133,16 @@ export async function logVisit(v: Visit, touch: Touch | null) {
   }
 }
 
-/** Adds a page to a session that already started. */
-export async function logPage(id: string, page: string) {
+/** Adds a page to a session that already started. At most 500 page events per IP a day, 40 per visit. */
+export async function logPage(id: string, page: string, ip: string) {
   const r = redis();
-  if (!(await r.exists(sessKey(id)))) return;
-  const n = await r.rpush(pagesKey(id), page);
-  if (n > MAX_PAGES) await r.ltrim(pagesKey(id), 0, MAX_PAGES - 1);
+  const capKey = `tr:pip:${new Date().toISOString().slice(0, 10)}:${ip}`;
+  const n = await r.incr(capKey);
+  if (n === 1) await r.expire(capKey, 60 * 60 * 26);
+  if (n > 500) return;
+  const len = await r.llen(pagesKey(id)); // 0 = no such visit (every visit starts with its first page)
+  if (len === 0 || len >= MAX_PAGES) return;
+  await r.rpush(pagesKey(id), page);
 }
 
 /** Remembers that this visitor ID is this account (signed in on it). */

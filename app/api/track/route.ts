@@ -33,7 +33,7 @@ export async function POST(req: Request) {
     const sid = cleanId(body.sid);
     if (sid) {
       try {
-        await logPage(sid, page);
+        await logPage(sid, page, ipOf(req));
       } catch (err) {
         console.error("track page failed", err);
       }
