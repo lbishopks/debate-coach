@@ -84,7 +84,8 @@ You get this because you have a free Debate Coach account and said yes to offer 
     text,
     reply_to: LEGAL.email,
     headers: {
-      "List-Unsubscribe": `<${unsub}>`,
+      // Mail apps' one-click unsubscribe POSTs straight to the API; the link in the email opens a page with a button.
+      "List-Unsubscribe": `<${unsub.replace("/unsubscribe?", "/api/unsubscribe?")}>`,
       "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
     },
   };
