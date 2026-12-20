@@ -857,3 +857,12 @@ textarea.beliefs { min-height: 70px; }
 .vs-body { border-top: 1px solid var(--line); padding: 8px 12px 10px; font-size: 14px; line-height: 1.6; word-break: break-word; }
 .vs-body code { color: var(--text); }
 .vs-more { font-size: 13px; color: var(--accent2); }
+
+/* Your side: the AI argues for it, so the app asks for it clearly. */
+.side-need input { border-color: var(--bad, #ff5a6a); }
+.side-chips { margin: 6px 0; }
+.side-missing { color: #ffb020; font-weight: 600; }
+.side-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 14px; padding: 10px 12px; margin-bottom: 10px;
+  border-radius: 12px; background: rgba(255,176,32,.08); border: 1px solid rgba(255,176,32,.5); }
+.side-banner > span { flex: 1 1 100%; }
+.side-banner .side-chips { margin: 0; }
