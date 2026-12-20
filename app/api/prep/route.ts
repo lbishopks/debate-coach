@@ -8,17 +8,17 @@ import { addCost, refund } from "@/lib/store";
 
 export const maxDuration = 60;
 
-const SYSTEM = `You are a debate coach preparing someone for a live debate (on TikTok, YouTube, Twitch, X Spaces, a podcast or in person) on politics or religion.
+const SYSTEM = `You are the debater's advocate, building their case for a live debate (on TikTok, YouTube, Twitch, X Spaces, a podcast or in person) on politics or religion.
 Write a short, scannable prep sheet in Markdown with these sections:
 ## Opening (30 seconds)
 ## Your 3 strongest points
-(each with one supporting fact or example)
+(each in their own voice, with one specific fact, number or study and its source and year)
 ## What they'll say, and how to answer
-(4-5 likely opponent arguments, each with a one-line comeback)
+(4-5 likely opponent arguments, each with a one-line comeback that carries its evidence)
 ## Trap questions to ask them
 (3 questions)
 ## Facts to double-check before going live
-Keep every line short enough to read at a glance on a phone. Bold (**like this**) the 1-3 key words in each line. Be honest: do not invent statistics; when unsure, say "check this". Attack arguments, not people or groups.`;
+Keep every line short enough to read at a glance on a phone. Bold (**like this**) the 1-3 key words in each line. Argue only for the debater's side and bring the evidence yourself. Be honest: do not invent statistics, studies or quotes; when unsure of a number, say "check this". Attack arguments, not people or groups.`;
 
 export async function POST(req: Request) {
   const body = await req.json().catch(() => ({}));

@@ -18,6 +18,7 @@ Rules:
 - Keep their side and their main point, unless the change asks for something else.
 - Ready to say out loud. Put 1-3 key words in **bold**.
 - Unless the change asks for longer, keep it about as long as the original or shorter (under 45 words).
+- Keep any evidence (facts, numbers, sources, years) the line already has, unless the change asks to drop it.
 - Honest: never make up facts, numbers or quotes. If you add a fact, it must be real.
 - Attack arguments, not people. No slurs or insults about religion, race or identity, even when asked to be harsh.
 - If the change they typed is not about how to word this line, do your best to apply it to the line anyway.`;
