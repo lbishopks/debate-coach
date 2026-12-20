@@ -29,7 +29,9 @@ export default function Privacy() {
 
       <h2>1. What we collect</h2>
       <ul>
-        <li><b>Account details:</b> your email, name (if you give one) and login details, handled by our login provider (Clerk).</li>
+        <li><b>Account details:</b> your email and login details, handled by our login provider (Clerk).</li>
+        <li><b>Contact details:</b> your full name, street address, city, state, ZIP code, phone number and email. You must give these to open any account, including a free one.</li>
+        <li><b>Your email choice:</b> whether you agreed to get offer emails from us, and when you changed that choice.</li>
         <li><b>Payment details:</b> your plan and payment status. Card details are collected and kept by our payment processor (Stripe); we never see or store your full card number.</li>
         <li>
           <b>Debate content (&quot;Debate Logs&quot;):</b> everything you send to the AI features and everything they send back. That includes
@@ -70,7 +72,12 @@ export default function Privacy() {
         <li>to run accounts, plans, usage limits and billing;</li>
         <li>to monitor for, investigate and prevent abuse, fraud, illegal activity and security problems;</li>
         <li>to fix problems and improve the Service and its answers;</li>
-        <li>to contact you about your account, changes and support; and</li>
+        <li>to contact you about your account, changes and support;</li>
+        <li>
+          to send you offers, discounts and news about {APP} by email, if you ticked the box for that when you signed up. Every
+          offer email has an unsubscribe link, and you can also email {EMAIL} to stop them. Unsubscribing does not stop emails
+          about your account; and
+        </li>
         <li>to comply with the law and enforce our Terms.</li>
       </ul>
 
@@ -79,8 +86,8 @@ export default function Privacy() {
       <ul>
         <li>
           <b>With service providers</b> that run parts of the Service for us, under their own terms and privacy policies:
-          Anthropic (AI models), Deepgram (speech to text), Clerk (login), Stripe (payments), Upstash (data storage) and Vercel
-          (hosting). Your debate content is sent to the AI and speech providers so they can process it.
+          Anthropic (AI models), Deepgram (speech to text), Clerk (login), Stripe (payments), Upstash (data storage), Resend
+          (sending email) and Vercel (hosting). Your debate content is sent to the AI and speech providers so they can process it.
         </li>
         <li><b>With authorities</b>, as described in Section 3.</li>
         <li><b>In a business transfer</b>, such as a merger, sale or reorganization, to the new owner.</li>

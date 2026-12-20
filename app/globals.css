@@ -491,6 +491,10 @@ textarea.beliefs { min-height: 70px; }
   .adm-sheet { height: auto; max-height: 92vh; border-left: 0; border-top: 1px solid var(--line); border-radius: 18px 18px 0 0; }
 }
 .adm-h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 18px 0 8px; }
+.adm-contact { background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; line-height: 1.6; font-size: 14px; }
+.adm-contact a { color: var(--accent2); }
+.adm-preview { background: #f4f5f7; border-radius: 12px; overflow: hidden; }
+.adm-preview iframe { width: 100%; height: 520px; border: 0; display: block; }
 .adm-use { margin-bottom: 10px; }
 .adm-use-top { display: flex; justify-content: space-between; font-size: 14px; margin-bottom: 4px; }
 .adm-use-top span:last-child { color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -648,8 +652,10 @@ textarea.beliefs { min-height: 70px; }
 .legal a { color: var(--accent2); }
 .legal .legal-box { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
 .legal .legal-caps { font-size: 13px; }
-.terms-gate label { display: flex; gap: 12px; align-items: flex-start; cursor: pointer; line-height: 1.45; }
+.terms-gate label.check { display: flex; color: var(--text); font-size: 14px; gap: 12px; align-items: flex-start; cursor: pointer; line-height: 1.45; }
 .terms-gate input[type="checkbox"] { width: 24px; height: 24px; flex-shrink: 0; margin-top: 2px; accent-color: var(--accent); }
+.terms-gate input.bad, .terms-gate select.bad { border-color: #e5484d; }
+.terms-gate h2 { font-size: 16px; }
 .terms-gate a, .legal-links a { color: var(--accent2); }
 .legal-links { text-align: center; margin-top: 18px; }
 .adm .tabs { overflow-x: auto; }

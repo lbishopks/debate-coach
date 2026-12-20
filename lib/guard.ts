@@ -4,7 +4,7 @@ import * as Sentry from "@sentry/nextjs";
 import { NextResponse } from "next/server";
 import { getPlan } from "@/lib/billing";
 import { isDisabled, switches } from "@/lib/flags";
-import { acceptedTerms } from "@/lib/legal";
+import { signupComplete } from "@/lib/profile";
 import { COMEBACKS_PER_MINUTE, PLANS, type Meter, type Plan } from "@/lib/plans";
 import { headers } from "next/headers";
 import { addCost, chargeLive, consume, freeUseByIp, getUsage, rateLimit, redis, spentToday } from "@/lib/store";
@@ -35,15 +35,18 @@ const deny = (error: string, status: number, extra: object = {}) =>
 
 /**
  * Signed-in user and plan, or an error response. Users must have accepted the current Terms and
- * Privacy Policy, except where `terms: false` (billing pages, so anyone can still cancel).
+ * Privacy Policy and given their contact details, except where `terms: false` (billing pages, so anyone can still cancel).
  */
 export async function whoIs(opts: { terms?: boolean } = {}): Promise<Who | NextResponse> {
   const { userId } = await auth();
   if (!userId) return deny("Please log in first.", 401, { needLogin: true });
   try {
     if (await isDisabled(userId)) return deny("This account has been turned off. Contact support if you think this is a mistake.", 403);
-    if (opts.terms !== false && !(await acceptedTerms(userId))) {
-      return deny("Please accept the Terms of Service and Privacy Policy first. Open the app's home page to see them.", 403, { needTerms: true });
+    if (opts.terms !== false) {
+      const done = await signupComplete(userId);
+      if (!done.terms || !done.profile) {
+        return deny("Please finish signing up first (your contact details and the Terms). Open the app's home page to do it.", 403, { needTerms: true });
+      }
     }
     return { uid: userId, plan: PLANS[await getPlan(userId)] };
   } catch (err) {

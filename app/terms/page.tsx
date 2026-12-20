@@ -30,7 +30,9 @@ export default function Terms() {
       <p>
         You must be at least 18 years old and able to form a binding contract to use the Service. By using it you confirm that you
         are. You are responsible for keeping your login secure and for everything that happens under your account. Tell us right
-        away at {EMAIL} if you think someone else has used your account.
+        away at {EMAIL} if you think someone else has used your account. To open any account, including a free one, you must give
+        your true full name, street address, city, state, ZIP code, phone number and email, and keep them up to date. We may
+        turn off accounts with false or missing details.
       </p>
 
       <h2>2. What the Service is (and is not)</h2>

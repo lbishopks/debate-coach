@@ -7,6 +7,7 @@ import type Stripe from "stripe";
 import { billingReady, stripe } from "@/lib/billing";
 import { PAID, PLANS, lookupKey, type PlanId } from "@/lib/plans";
 import { DEFAULT_DAILY_LIMIT, SWITCH_KEYS, disabledKey, isDisabled, overrideKey, planOverride, switches } from "@/lib/flags";
+import { formatPhone, getProfiles, type Profile } from "@/lib/profile";
 import { getUsage, month, redis, spentToday } from "@/lib/store";
 
 // ---------- who may open the control panel ----------
@@ -183,6 +184,7 @@ export type AdminUser = {
   limits: { live: number; fact: number; prep: number };
   costCeiling: number;
   stripeUrl: string | null;
+  contact: Profile | null;
 };
 
 export async function listUsers(opts: { q?: string; page?: number; perPage?: number }) {
@@ -193,8 +195,9 @@ export async function listUsers(opts: { q?: string; page?: number; perPage?: num
     clerk.users.getUserList({ limit: perPage, offset: page * perPage, query: opts.q || undefined, orderBy: "-created_at" }),
     payingUsers(),
   ]);
+  const contacts = await getProfiles(res.data.map((u) => u.id));
   const users: AdminUser[] = await Promise.all(
-    res.data.map(async (u) => {
+    res.data.map(async (u, i) => {
       const [usage, gifted, disabled] = await Promise.all([getUsage(u.id), planOverride(u.id), isDisabled(u.id)]);
       const paid = paying.get(u.id) ?? null;
       const plan = gifted ?? paid?.plan ?? "free";
@@ -215,10 +218,74 @@ export async function listUsers(opts: { q?: string; page?: number; perPage?: num
         limits: p.limits,
         costCeiling: p.costCeiling,
         stripeUrl: paid ? stripeUrl(paid.customer) : null,
+        contact: contacts[i],
       };
     })
   );
   return { users, total: res.totalCount, page, perPage };
+}
+
+// ---------- every user with contact details (CSV download, offer emails) ----------
+
+export type ContactRow = {
+  id: string;
+  email: string;
+  createdAt: number;
+  plan: PlanId;
+  disabled: boolean;
+  contact: Profile | null;
+};
+
+/** All users (up to 10,000), with their plan and contact details. */
+export async function allContacts(): Promise<ContactRow[]> {
+  const clerk = await clerkClient();
+  const list: Awaited<ReturnType<typeof clerk.users.getUserList>>["data"] = [];
+  for (let offset = 0; offset < 10_000; offset += 500) {
+    const res = await clerk.users.getUserList({ limit: 500, offset, orderBy: "-created_at" });
+    list.push(...res.data);
+    if (res.data.length < 500) break;
+  }
+  const ids = list.map((u) => u.id);
+  const [paying, contacts] = await Promise.all([payingUsers(), getProfiles(ids)]);
+  const r = redis();
+  const overrides: (string | null)[] = [];
+  const disabled: unknown[] = [];
+  for (let i = 0; i < ids.length; i += 200) {
+    const chunk = ids.slice(i, i + 200);
+    overrides.push(...(await r.mget<(string | null)[]>(...chunk.map(overrideKey))));
+    disabled.push(...(await r.mget<unknown[]>(...chunk.map(disabledKey))));
+  }
+  return list.map((u, i) => {
+    const gift = overrides[i] && overrides[i]! in PLANS ? (overrides[i] as PlanId) : null;
+    return {
+      id: u.id,
+      email: u.primaryEmailAddress?.emailAddress ?? u.emailAddresses[0]?.emailAddress ?? "",
+      createdAt: u.createdAt,
+      plan: gift ?? paying.get(u.id)?.plan ?? "free",
+      disabled: Boolean(disabled[i]) || u.banned,
+      contact: contacts[i],
+    };
+  });
+}
+
+const csvCell = (v: unknown) => {
+  let s = String(v ?? "");
+  if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; // stop spreadsheet formulas
+  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+};
+
+/** Spreadsheet of every user's contact details. */
+export function contactsCsv(rows: ContactRow[]): string {
+  const head = ["First name", "Last name", "Email", "Phone", "Street address", "Apt/suite", "City", "State", "ZIP", "Plan", "Offer emails OK", "Joined", "Details given", "Account off"];
+  const lines = rows.map((u) => {
+    const c = u.contact;
+    return [
+      c?.firstName, c?.lastName, u.email, c ? formatPhone(c.phone) : "", c?.address, c?.address2, c?.city, c?.state, c?.zip,
+      PLANS[u.plan].name, c ? (c.marketing ? "yes" : "no") : "", new Date(u.createdAt).toISOString().slice(0, 10),
+      c ? "yes" : "not yet", u.disabled ? "yes" : "",
+    ].map(csvCell).join(",");
+  });
+  return [head.join(","), ...lines].join("\r\n") + "\r\n";
 }
 
 // ---------- invite a user ----------
