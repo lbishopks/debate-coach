@@ -116,7 +116,12 @@ export function readTouch(v: string | undefined | null): Touch | null {
   if (!v) return null;
   try {
     const o = JSON.parse(Buffer.from(decodeURIComponent(v), "base64url").toString("utf8"));
-    return o && typeof o.s === "string" ? (o as Touch) : null;
+    if (!o || typeof o.s !== "string") return null;
+    // The cookie comes from the browser, so keep only well-formed fields.
+    const s = o.s.startsWith("site:") ? "site:" + slugify(o.s.slice(5)) : o.s === "direct" ? "direct" : slugify(o.s);
+    if (!s || s === "site:") return null;
+    const str = (x: unknown, max: number) => (typeof x === "string" && x ? x.slice(0, max) : undefined);
+    return { s, c: str(o.c, 60), ref: str(o.ref, 100), page: str(o.page, 80), t: typeof o.t === "number" && Number.isFinite(o.t) ? o.t : Date.now() };
   } catch {
     return null;
   }

@@ -309,7 +309,7 @@ export function contactsCsv(rows: ContactRow[], links: Record<string, TrackedLin
 // ---------- traffic: where visitors and sign-ups come from ----------
 
 export type TrafficLead = { id: string; name: string; email: string; phone: string; joined: number; plan: PlanId; status: string | null; campaign?: string; ref?: string; later?: string };
-export type TrafficRow = { source: string; name: string; link: TrackedLink | null; visits: number; newVisitors: number; signups: number; trials: number; paying: number; leads: TrafficLead[] };
+export type TrafficRow = { source: string; name: string; link: TrackedLink | null; visits: number; newVisitors: number; signups: number; trials: number; paying: number; fromNew: number; leads: TrafficLead[] };
 
 /** Visits, sign-ups (contact details given), trials and paying users per source over the last `days` days. */
 export async function trafficReport(days: number) {
@@ -320,7 +320,7 @@ export async function trafficReport(days: number) {
   const row = (s: string) => {
     let r = rows.get(s);
     if (!r) {
-      r = { source: s, name: sourceName(s, links), link: links[s] ?? null, visits: 0, newVisitors: 0, signups: 0, trials: 0, paying: 0, leads: [] };
+      r = { source: s, name: sourceName(s, links), link: links[s] ?? null, visits: 0, newVisitors: 0, signups: 0, trials: 0, paying: 0, fromNew: 0, leads: [] };
       rows.set(s, r);
     }
     return r;
@@ -330,7 +330,11 @@ export async function trafficReport(days: number) {
   for (const [s, n] of Object.entries(fresh)) row(s).newVisitors = n;
   for (const u of people) {
     const c = u.contact;
-    if (!c || c.createdAt < since) continue;
+    if (!c) continue;
+    // fromNew: people whose first visit was in this range and who have signed up, so the sign-up
+    // rate compares the same people as the new-visitor count.
+    if (c.source && c.source.t >= since) row(c.source.s).fromNew++;
+    if (c.createdAt < since) continue;
     const r = row(c.source?.s ?? "unknown");
     r.signups++;
     if (u.paid?.status === "trialing") r.trials++;
@@ -343,7 +347,7 @@ export async function trafficReport(days: number) {
       });
   }
   const list = [...rows.values()].sort((a, b) => b.signups - a.signups || b.visits - a.visits || Number(Boolean(b.link)) - Number(Boolean(a.link)));
-  const totals = list.reduce((t, r) => ({ visits: t.visits + r.visits, newVisitors: t.newVisitors + r.newVisitors, signups: t.signups + r.signups, trials: t.trials + r.trials, paying: t.paying + r.paying }), { visits: 0, newVisitors: 0, signups: 0, trials: 0, paying: 0 });
+  const totals = list.reduce((t, r) => ({ visits: t.visits + r.visits, newVisitors: t.newVisitors + r.newVisitors, signups: t.signups + r.signups, trials: t.trials + r.trials, paying: t.paying + r.paying, fromNew: t.fromNew + r.fromNew }), { visits: 0, newVisitors: 0, signups: 0, trials: 0, paying: 0, fromNew: 0 });
   return { days, rows: list, totals, perDay };
 }
 

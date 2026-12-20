@@ -6,14 +6,14 @@ type Call = <T>(path: string, body?: object) => Promise<T>;
 type PlanId = "free" | "mid" | "premium";
 type Link = { slug: string; label: string; note?: string; createdAt: number };
 type Lead = { id: string; name: string; email: string; phone: string; joined: number; plan: PlanId; status: string | null; campaign?: string; ref?: string; later?: string };
-type Row = { source: string; name: string; link: Link | null; visits: number; newVisitors: number; signups: number; trials: number; paying: number; leads: Lead[] };
-type Totals = { visits: number; newVisitors: number; signups: number; trials: number; paying: number };
+type Row = { source: string; name: string; link: Link | null; visits: number; newVisitors: number; signups: number; trials: number; paying: number; fromNew: number; leads: Lead[] };
+type Totals = { visits: number; newVisitors: number; signups: number; trials: number; paying: number; fromNew: number };
 type Report = { days: number; rows: Row[]; totals: Totals; perDay: { day: string; visits: number }[]; origin: string };
 
 const RANGES: [number, string][] = [[1, "Today"], [7, "7 days"], [30, "30 days"], [90, "90 days"], [365, "1 year"]];
 const PLAN: Record<PlanId, string> = { free: "No plan", mid: "Mid", premium: "Premium" };
 const day = (t: number) => new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" });
-const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : "–");
+const pct = (a: number, b: number) => (b ? `${Math.min(100, Math.round((a / b) * 100))}%` : "–");
 const slugify = (raw: string) => raw.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
 
 function status(l: Lead) {
@@ -158,7 +158,7 @@ export default function TrafficTab({ call }: { call: Call }) {
           <div className="card">
             <div className="adm-grid">
               <div className="adm-stat"><div className="adm-label">Visits</div><div className="adm-value">{r.totals.visits}</div><div className="adm-note">{r.totals.newVisitors} new people</div></div>
-              <div className="adm-stat"><div className="adm-label">Sign-ups</div><div className="adm-value">{r.totals.signups}</div><div className="adm-note">{pct(r.totals.signups, r.totals.newVisitors)} of new people</div></div>
+              <div className="adm-stat"><div className="adm-label">Sign-ups</div><div className="adm-value">{r.totals.signups}</div><div className="adm-note">{pct(r.totals.fromNew, r.totals.newVisitors)} of new people signed up</div></div>
               <div className="adm-stat"><div className="adm-label">On trial</div><div className="adm-value">{r.totals.trials}</div></div>
               <div className="adm-stat good"><div className="adm-label">Paying</div><div className="adm-value">{r.totals.paying}</div><div className="adm-note">{pct(r.totals.paying, r.totals.signups)} of sign-ups</div></div>
             </div>
@@ -197,7 +197,7 @@ export default function TrafficTab({ call }: { call: Call }) {
                     <div className="tr-body">
                       {x.link && <CopyLink url={urlFor(x.source)} />}
                       <p className="hint">
-                        {x.newVisitors} new {x.newVisitors === 1 ? "person" : "people"} · {pct(x.signups, x.newVisitors)} signed up · {pct(x.paying + x.trials, x.signups)} started a plan or trial
+                        {x.newVisitors} new {x.newVisitors === 1 ? "person" : "people"} · {pct(x.fromNew, x.newVisitors)} of them signed up · {pct(x.paying + x.trials, x.signups)} started a plan or trial
                       </p>
                       {x.leads.length === 0 ? (
                         <p className="hint">No sign-ups from here in this time.</p>
