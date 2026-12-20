@@ -2,11 +2,14 @@
 
 import { useEffect, useState } from "react";
 import { SignUp, useAuth } from "@clerk/nextjs";
+import { watchSignUpSocial } from "@/lib/signupGuard";
 
 /** Where invite emails land. Clerk's sign-up box reads the invite from the link by itself. */
 export default function JoinPage() {
   const { isLoaded, isSignedIn } = useAuth();
   const [next, setNext] = useState("/?welcome=1");
+
+  useEffect(() => watchSignUpSocial(), []);
 
   useEffect(() => {
     const plan = new URLSearchParams(location.search).get("plan");

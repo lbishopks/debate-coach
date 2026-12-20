@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { SignInButton, SignUpButton } from "@clerk/nextjs";
 import { PAID, PLANS, TRIAL, dollars, type PlanId } from "@/lib/plans";
 import { Rich } from "@/components/Cards";
+import { EXISTS_PARAM, EXISTS_VALUE, watchSignUpSocial } from "@/lib/signupGuard";
 import "./landing.css";
 
 // The public front page. People who aren't signed in see only this.
@@ -73,9 +74,33 @@ const FEATURES: { icon: string; title: string; text: string }[] = [
   { icon: "📊", title: "Scorecard after every debate", text: "See who won each point and what to sharpen next time. Your debates are saved to your account." },
 ];
 
+// Signed up with Google using an email that already had an account: we logged them back out. Say why.
+function useAccountExists() {
+  const [exists, setExists] = useState(false);
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get(EXISTS_PARAM) !== EXISTS_VALUE) return;
+    setExists(true);
+    url.searchParams.delete(EXISTS_PARAM);
+    window.history.replaceState(null, "", url.pathname + url.search);
+  }, []);
+  return [exists, () => setExists(false)] as const;
+}
+
 export function Landing() {
+  const [exists, closeExists] = useAccountExists();
+  useEffect(() => watchSignUpSocial(), []);
   return (
     <div className="lp">
+      {exists && (
+        <div className="lp-exists" role="alert">
+          <p><b>That email already has an account.</b> We didn&apos;t make a new one. Log in to use your account.</p>
+          <div className="lp-exists-btns">
+            <LogIn className="btn small primary" />
+            <button className="link" onClick={closeExists}>Close</button>
+          </div>
+        </div>
+      )}
       <nav className="lp-nav">
         <div className="logo">Debate<span>Coach</span></div>
         <div className="lp-nav-btns">
