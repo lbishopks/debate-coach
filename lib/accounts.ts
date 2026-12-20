@@ -252,8 +252,11 @@ export async function deleteAccount(uid: string, keepHistory: boolean) {
   let user: Awaited<ReturnType<typeof clerk.users.getUser>> | null = null;
   try {
     user = await clerk.users.getUser(uid);
-  } catch {
-    user = null; // already gone from sign-in: still clean up our data
+  } catch (err) {
+    // Only "no such user" means they're already gone from sign-in (then still clean up our data).
+    // Any other Clerk error stops here, so we never erase data while the account can still sign in.
+    if ((err as { status?: number })?.status !== 404) throw err;
+    user = null;
   }
   const email = user?.primaryEmailAddress?.emailAddress ?? user?.emailAddresses[0]?.emailAddress ?? "";
   const who = email || uid;
