@@ -40,6 +40,13 @@ export default function Privacy() {
         </li>
         <li><b>Your saved history and settings:</b> past debates, bookmarks and preferences you save in the app.</li>
         <li><b>Usage and device information:</b> what features you use and how much, AI cost, IP address, browser type, and the date and time of requests. We use this for plan limits, billing, preventing abuse and keeping the Service running.</li>
+        <li>
+          <b>Visit information (everyone who opens the site, with or without an account):</b> your IP address, the approximate
+          location our hosting provider works out from it (city, state and country), your device and browser type, the pages you
+          open and when, and the link or website that brought you here. A cookie with a random visitor ID connects your visits
+          from the same browser. If you sign up or log in, these visit records are linked to your account. We use this to see how
+          people find and use the site, measure our ads, and prevent abuse.
+        </li>
         <li><b>Feedback:</b> thumbs up/down and anything you tell us.</li>
         <li><b>Proof of agreement:</b> when you accepted these policies, the version, your IP address and browser.</li>
       </ul>
@@ -99,6 +106,7 @@ export default function Privacy() {
         <li><b>Debate Logs:</b> {months}, then deleted automatically, unless we need to keep specific records longer for an investigation, a report to authorities, a legal claim or a legal duty.</li>
         <li><b>Your saved history:</b> as long as your plan keeps it, or until you delete it or your account.</li>
         <li><b>Usage counters and IP records for limits:</b> about 40 days.</li>
+        <li><b>Visit records (IP address, approximate location, device, pages):</b> 90 days. Daily visit totals with no personal details are kept longer.</li>
         <li><b>Account, billing and agreement records:</b> as long as your account is open and afterwards as long as the law or our legitimate business needs require.</li>
       </ul>
 
@@ -114,8 +122,9 @@ export default function Privacy() {
       <h2>8. Cookies and storage in your browser</h2>
       <p>
         We use cookies needed to keep you logged in, and your browser&apos;s storage to save settings and recent items on your device.
-        We also set our own cookie that remembers which link or website first brought you here (for example an ad or a post),
-        and we save it with your account when you sign up, so we know which of our ads and posts work. We do not share it with
+        We also set our own cookies with a random visitor ID (so we can tell your visits apart from other people&apos;s) and
+        that remember which link or website first brought you here (for example an ad or a post),
+        and we link them to your account when you sign up, so we know which of our ads and posts work. We do not share them with
         advertisers, and we do not use advertising cookies.
       </p>
 

@@ -5,6 +5,7 @@ import FeedbackView, { type FeedbackData } from "@/components/admin/FeedbackView
 import EmailTab from "@/components/admin/EmailTab";
 import LogsTab from "@/components/admin/LogsTab";
 import TrafficTab from "@/components/admin/TrafficTab";
+import { UserVisits } from "@/components/admin/Visitors";
 import { ArchivedList, CancelPrompts, DeleteChoice } from "@/components/admin/AccountEnd";
 
 type PlanId = "free" | "mid" | "premium";
@@ -455,6 +456,9 @@ function UserPanel({ u, call, onClose, onDone, onDeleted, openLogs }: { u: User;
         ) : (
           <p className="hint">Not given yet. They&apos;ll be asked the next time they open the app, and can&apos;t use it until they do.</p>
         )}
+
+        <h3 className="adm-h3">Visits</h3>
+        <UserVisits uid={u.id} call={call} />
 
         <h3 className="adm-h3">This month</h3>
         <Usage label="Live help" used={u.usage.live} limit={u.limits.live} fmt={hrs} />
