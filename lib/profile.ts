@@ -3,6 +3,7 @@
 import { z } from "zod";
 import { TERMS_VERSION } from "@/lib/legal";
 import { redis } from "@/lib/store";
+import type { Touch } from "@/lib/traffic";
 
 export const US_STATES = [
   "AL", "AK", "AZ", "AR", "CA", "CO", "CT", "DE", "DC", "FL", "GA", "HI", "ID", "IL", "IN", "IA", "KS", "KY", "LA", "ME",
@@ -43,6 +44,8 @@ export type Profile = Omit<ProfileFields, "phone"> & {
   createdAt: number;
   updatedAt: number;
   marketingAt: number; // when they last changed their offer-email choice
+  source?: Touch; // the link or website that first brought them to the site (lib/traffic.ts)
+  lastSource?: Touch; // the latest link or website before they signed up, if different
 };
 
 const key = (uid: string) => `profile:${uid}`;
@@ -74,7 +77,7 @@ export async function getProfiles(uids: string[]): Promise<(Profile | null)[]> {
   return out;
 }
 
-export async function saveProfile(uid: string, f: ProfileFields, email: string): Promise<Profile> {
+export async function saveProfile(uid: string, f: ProfileFields, email: string, from?: { first: Touch | null; last: Touch | null }): Promise<Profile> {
   const prev = await getProfile(uid);
   const now = Date.now();
   const p: Profile = {
@@ -84,6 +87,9 @@ export async function saveProfile(uid: string, f: ProfileFields, email: string):
     createdAt: prev?.createdAt ?? now,
     updatedAt: now,
     marketingAt: prev && prev.marketing === f.marketing ? prev.marketingAt : now,
+    // Where they came from is set once, when they first give their details, and never changed after.
+    source: prev ? prev.source : from?.first ?? { s: "direct", t: now },
+    lastSource: prev ? prev.lastSource : from?.last && from.last.s !== from.first?.s ? from.last : undefined,
   };
   await redis().set(key(uid), JSON.stringify(p));
   return p;

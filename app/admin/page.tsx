@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import FeedbackView, { type FeedbackData } from "@/components/admin/FeedbackView";
 import EmailTab from "@/components/admin/EmailTab";
 import LogsTab from "@/components/admin/LogsTab";
+import TrafficTab from "@/components/admin/TrafficTab";
 import { ArchivedList, CancelPrompts, DeleteChoice } from "@/components/admin/AccountEnd";
 
 type PlanId = "free" | "mid" | "premium";
@@ -43,6 +44,7 @@ type User = {
   costCeiling: number;
   stripeUrl: string | null;
   contact: Contact | null;
+  cameFrom: { name: string; campaign?: string; site?: string; page?: string; at?: number; later?: string } | null;
 };
 type Contact = {
   firstName: string; lastName: string; address: string; address2: string; city: string; state: string; zip: string;
@@ -53,8 +55,8 @@ type UserPage = { users: User[]; total: number; page: number; perPage: number };
 
 type Switches = { paused: boolean; dailyLimit: number; dailyLimitIsCustom: boolean; defaultDailyLimit: number; log: { t: number; text: string }[] };
 
-type Tab = "overview" | "users" | "email" | "logs" | "feedback" | "switches";
-const TABS: [Tab, string][] = [["overview", "Overview"], ["users", "Users"], ["email", "Email"], ["logs", "Logs"], ["feedback", "Feedback"], ["switches", "Switches"]];
+type Tab = "overview" | "users" | "traffic" | "email" | "logs" | "feedback" | "switches";
+const TABS: [Tab, string][] = [["overview", "Overview"], ["users", "Users"], ["traffic", "Traffic"], ["email", "Email"], ["logs", "Logs"], ["feedback", "Feedback"], ["switches", "Switches"]];
 
 const money = (n: number) => (n < 0 ? "−" : "") + "$" + Math.abs(n).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const day = (t: number) => new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
@@ -155,6 +157,7 @@ export default function AdminPage() {
       </div>
       {tab === "overview" && <OverviewTab call={call} openUsers={() => go("users")} />}
       {tab === "users" && <UsersTab call={call} pw={pw} openLogs={(id) => { setLogUid(id); go("logs"); }} />}
+      {tab === "traffic" && <TrafficTab call={call} />}
       {tab === "email" && <EmailTab call={call} />}
       {tab === "logs" && <LogsTab call={call} uid={logUid} />}
       {tab === "feedback" && <FeedbackTab call={call} />}
@@ -439,6 +442,15 @@ function UserPanel({ u, call, onClose, onDone, onDeleted, openLogs }: { u: User;
             <div className="hint" style={{ marginTop: 4 }}>
               Offer emails: {u.contact.marketing ? "✓ yes" : "✗ no"} (since {day(u.contact.marketingAt)}) · details given {day(u.contact.createdAt)}
             </div>
+            {u.cameFrom && (
+              <div className="adm-source">
+                📍 Came from <b>{u.cameFrom.name}</b>
+                {u.cameFrom.campaign ? <> · campaign <b>{u.cameFrom.campaign}</b></> : null}
+                {u.cameFrom.site ? <> · sent by {u.cameFrom.site}</> : null}
+                {u.cameFrom.at ? <> · first visit {day(u.cameFrom.at)}</> : null}
+                {u.cameFrom.later ? <><br />Came back later through <b>{u.cameFrom.later}</b></> : null}
+              </div>
+            )}
           </div>
         ) : (
           <p className="hint">Not given yet. They&apos;ll be asked the next time they open the app, and can&apos;t use it until they do.</p>

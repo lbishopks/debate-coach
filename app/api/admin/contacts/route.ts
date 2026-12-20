@@ -1,4 +1,5 @@
 import { allContacts, contactsCsv, logAction, requireAdmin } from "@/lib/admin";
+import { getLinks } from "@/lib/traffic";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 120;
@@ -8,9 +9,9 @@ export async function POST(req: Request) {
   const no = await requireAdmin(req);
   if (no) return no;
   try {
-    const rows = await allContacts();
+    const [rows, links] = await Promise.all([allContacts(), getLinks()]);
     await logAction(`Downloaded the contact list (${rows.length} users)`);
-    return new Response(contactsCsv(rows), {
+    return new Response(contactsCsv(rows, links), {
       headers: {
         "content-type": "text/csv; charset=utf-8",
         "content-disposition": `attachment; filename="debate-coach-contacts-${new Date().toISOString().slice(0, 10)}.csv"`,
