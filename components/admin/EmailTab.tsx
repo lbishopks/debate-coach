@@ -9,9 +9,9 @@ type Status = { missing: string[]; from: string; address: string; audience: numb
 const when = (t: number) => new Date(t).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
 const START = {
-  subject: "{first}, win your next debate: 20% off Debate Coach",
+  subject: "{first}, win your next debate with live help",
   message:
-    "Hi {first},\n\nThanks for trying Debate Coach on the Free plan.\n\nUpgrade to Mid and get live help while you debate: instant comebacks, fact checks with sources, and ready answers for whatever your opponent says next.\n\nFor this week only, take 20% off your first month.",
+    "Hi {first},\n\nThanks for trying Debate Coach on the Free plan.\n\nUpgrade to Mid and get live help while you debate: instant comebacks, fact checks with sources, and ready answers for whatever your opponent says next.\n\nUpgrade today and be ready for your next debate.",
   button: "Upgrade now",
   plan: "mid" as "mid" | "premium",
   code: "",
@@ -90,7 +90,7 @@ export default function EmailTab({ call }: { call: Call }) {
           <ol className="hint" style={{ paddingLeft: 18, lineHeight: 1.6 }}>
             {st.missing.includes("RESEND_API_KEY") && (
               <li>
-                Make a free account at <a href="https://resend.com" target="_blank" rel="noreferrer">resend.com</a>, add the domain
+                Make a free account at <a href="https://resend.com" target="_blank" rel="noreferrer" style={{ color: "var(--accent2)" }}>resend.com</a>, add the domain
                 <b> thedebate.app</b> under Domains and add the DNS records it shows in Vercel (Domains → thedebate.app). Then create an
                 API key and add it in Vercel as <b>RESEND_API_KEY</b>. Never paste the key in a chat or screenshot.
               </li>
@@ -147,7 +147,7 @@ export default function EmailTab({ call }: { call: Call }) {
         {preview && (
           <>
             <label>Preview (as “Sam” would see it)</label>
-            <div className="adm-preview"><iframe title="Email preview" srcDoc={preview} sandbox="" /></div>
+            <div className="adm-preview"><iframe title="Email preview" srcDoc={preview} sandbox="allow-same-origin" /></div>
           </>
         )}
 

@@ -111,18 +111,18 @@ export default function AcceptTerms({ version, onDone, onSignOut }: { version: s
           <input id="su-addr2" value={f.address2} onChange={set("address2")} autoComplete="address-line2" maxLength={60} />
         </div>
         <div className="row">
-          <div>
+          <div style={{ flex: "1 1 140px" }}>
             <label htmlFor="su-city">City</label>
             <input id="su-city" className={cls("city")} value={f.city} onChange={set("city")} autoComplete="address-level2" required maxLength={60} />
           </div>
-          <div style={{ flex: "0 1 110px" }}>
+          <div style={{ flex: "0 1 90px" }}>
             <label htmlFor="su-state">State</label>
             <select id="su-state" className={cls("state")} value={f.state} onChange={set("state")} autoComplete="address-level1" required>
               <option value="">—</option>
               {STATES.map((s) => <option key={s} value={s}>{s}</option>)}
             </select>
           </div>
-          <div style={{ flex: "0 1 130px" }}>
+          <div style={{ flex: "0 1 100px" }}>
             <label htmlFor="su-zip">ZIP code</label>
             <input id="su-zip" className={cls("zip")} value={f.zip} onChange={set("zip")} autoComplete="postal-code" inputMode="numeric" required maxLength={10} />
           </div>
