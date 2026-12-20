@@ -30,7 +30,7 @@ export default function Privacy() {
       <h2>1. What we collect</h2>
       <ul>
         <li><b>Account details:</b> your email and login details, handled by our login provider (Clerk).</li>
-        <li><b>Contact details:</b> your full name, street address, city, state, ZIP code, phone number and email. You must give these to open any account, including a free one.</li>
+        <li><b>Contact details:</b> your full name, street address, city, state, ZIP code, phone number and email. You must give these to open any account.</li>
         <li><b>Your email choice:</b> whether you agreed to get offer emails from us, and when you changed that choice.</li>
         <li><b>Payment details:</b> your plan and payment status. Card details are collected and kept by our payment processor (Stripe); we never see or store your full card number.</li>
         <li>

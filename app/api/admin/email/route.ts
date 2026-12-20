@@ -7,7 +7,7 @@ import { buildEmail, businessAddress, mailFrom, mailMissing, recentCampaigns, re
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
-/** Free users who said yes to offer emails (and whose account is on). */
+/** People with no plan (Free) who said yes to offer emails (and whose account is on). */
 async function audience(): Promise<Recipient[]> {
   const rows = await allContacts();
   return rows
@@ -15,7 +15,7 @@ async function audience(): Promise<Recipient[]> {
     .map((u) => ({ uid: u.id, email: u.email, first: u.contact?.firstName ?? "" }));
 }
 
-/** Setup status, how many Free users would get an email, and past sends. */
+/** Setup status, how many people without a plan would get an email, and past sends. */
 export async function GET(req: Request) {
   const no = await requireAdmin(req);
   if (no) return no;
@@ -40,7 +40,7 @@ const Body = z.object({
   expect: z.number().int().optional(),
 });
 
-/** { test: "me@x.com" } sends one sample; { sendAll: true, expect: n } sends to every opted-in Free user. */
+/** { test: "me@x.com" } sends one sample; { sendAll: true, expect: n } sends to every opted-in person without a plan. */
 export async function POST(req: Request) {
   const no = await requireAdmin(req);
   if (no) return no;
@@ -69,7 +69,7 @@ export async function POST(req: Request) {
     if (!people.length) return NextResponse.json({ error: "Nobody to send to yet." }, { status: 400 });
     const r = await sendOffer(offer, people, origin);
     await recordCampaign({ id: r.campaign, t: Date.now(), subject: b.subject, plan: b.plan, code: b.code, sent: r.sent, failed: r.failed });
-    await logAction(`Emailed an offer to ${r.sent} Free users: “${b.subject.slice(0, 80)}”${r.failed ? ` (${r.failed} failed)` : ""}`);
+    await logAction(`Emailed an offer to ${r.sent} people without a plan: “${b.subject.slice(0, 80)}”${r.failed ? ` (${r.failed} failed)` : ""}`);
     return NextResponse.json({ sent: r.sent, failed: r.failed, errors: r.errors });
   } catch (err) {
     console.error(err);

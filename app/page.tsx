@@ -35,7 +35,11 @@ type Line = { t: number; text: string; speaker?: number };
 type Screen = "setup" | "live" | "prep" | "fact" | "style" | "plans" | "ask";
 type Limits = { live: number; fact: number; prep: number };
 type PlanInfo = { id: string; name: string; priceCents: number; limits: Limits; blurb: string };
-type Me = { plan: string; used: Limits; limits: Limits; paused: boolean; billing: boolean; endsAt?: number | null; plans: PlanInfo[] };
+type Me = {
+  plan: string; used: Limits; limits: Limits; paused: boolean; billing: boolean; endsAt?: number | null; plans: PlanInfo[];
+  /** On the 3-day trial: when it ends. canTrial: no plan yet and the trial is still open to them. */
+  trialEnds?: number | null; canTrial?: boolean; trial?: { days: number; feeCents: number; limits: Limits };
+};
 
 // The browser's built-in speech recognition (Chrome, Edge, Safari). Typed loosely on purpose.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -357,7 +361,7 @@ export default function Home() {
     }
   };
 
-  /** Someone who already pays switches plan (or moves to Free) without leaving the app. */
+  /** Someone who already pays switches plan (or cancels, plan "free") without leaving the app. */
   const changePlan = async (plan: string) => {
     setBillingBusy(plan);
     setPlanNote("");
@@ -366,6 +370,20 @@ export default function Home() {
       setPickedPlan("");
       await refreshMe();
       setPlanNote("");
+    } catch (e) {
+      setPlanNote((e as Error).message);
+    } finally {
+      setBillingBusy("");
+    }
+  };
+
+  /** Ends the 3-day trial now: the full plan and its first monthly charge start today. */
+  const startPlanNow = async () => {
+    setBillingBusy("now");
+    setPlanNote("");
+    try {
+      await api("/api/billing/change", { startNow: true });
+      await refreshMe();
     } catch (e) {
       setPlanNote((e as Error).message);
     } finally {
@@ -772,7 +790,7 @@ export default function Home() {
   }, [screen, topic, auto]);
 
   const goLive = () => {
-    if (me && me.limits.live <= 0) return showPlans("Live comebacks are on Mid and Premium. Pick a plan to go live.");
+    if (me && me.limits.live <= 0) return showPlans("Start your 3-day trial to go live.");
     if (me && liveLeft <= 0) return showPlans("You've used all your live hours this month. They reset on the 1st.");
     startHistory();
     setFact(null); // an old fact check must not show up in the new debate's chat
@@ -1378,7 +1396,7 @@ export default function Home() {
     if (!id) return;
     resumedRef.current = true;
     history.replaceState(null, "", "/");
-    if (me.limits.live <= 0) return showPlans("Live comebacks are on Mid and Premium. Pick a plan to keep debating.");
+    if (me.limits.live <= 0) return showPlans("Start your 3-day trial to keep debating.");
     if (liveLeft <= 0) return showPlans("You've used all your live hours this month. They reset on the 1st.");
     setResuming("Opening your debate…");
     getDebate(id)
@@ -1528,7 +1546,7 @@ export default function Home() {
   // Context sent with 👍 / 👎 so feedback can be grouped by topic and style.
   const fbCtx = { topic, tone: prefs.tone, style: prefs.style };
   // Context for "Adjust it" (rewrite an answer shorter, harsher, funnier, or the user's own way).
-  const adjCtx = { topic, side, prefs, onUpgrade: () => showPlans("Changing answers is part of live help on Mid and Premium.") };
+  const adjCtx = { topic, side, prefs, onUpgrade: () => showPlans("Start your 3-day trial to change answers.") };
   const aboutCtx = { open: setAboutItem };
   const aboutOverlay = () => aboutItem && (
     <div className="ask-overlay" role="dialog" aria-label="Ask about this">
@@ -1562,7 +1580,9 @@ export default function Home() {
 
   // ================= SCREENS =================
 
-  const planName = me ? me.plans.find((p) => p.id === me.plan)?.name ?? me.plan : "";
+  const planName = me ? (me.plan === "free" ? "No plan" : `${me.plans.find((p) => p.id === me.plan)?.name ?? me.plan}${me.trialEnds ? " trial" : ""}`) : "";
+  const when = (ms: number) => new Date(ms).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  const trialLabel = me?.trial ? `Start ${me.trial.days}-day trial${me.trial.feeCents ? ` · ${money(me.trial.feeCents)}` : ""}` : "Start trial";
   const left = me && {
     live: Math.max(0, me.limits.live - me.used.live),
     fact: Math.max(0, me.limits.fact - me.used.fact),
@@ -1578,16 +1598,26 @@ export default function Home() {
       <UserButton />
     </div>
   );
-  const usageLine = me && left && (
+  const usageLine = me && left && (me.plan === "free" ? (
+    <div className="card trial-cta">
+      <b>{me.canTrial ? `Try Debate Coach for ${me.trial?.days ?? 3} days${me.trial?.feeCents ? ` for ${money(me.trial.feeCents)}` : ""}` : "Pick a plan to use Debate Coach"}</b>
+      <p className="hint">
+        {me.canTrial
+          ? "Live help, fact checks and prep sheets. Cancel before the trial ends and you won't be charged for the month."
+          : "Live help, fact checks and prep sheets. Cancel any time."}
+      </p>
+      <button className="btn primary" onClick={() => showPlans()}>{me.canTrial ? trialLabel : "See plans"}</button>
+    </div>
+  ) : (
     <p className="hint usage">
-      Left this month:{" "}
+      {me.trialEnds ? <>Trial ends <b>{when(me.trialEnds)}</b>. Left in trial:{" "}</> : <>Left this month:{" "}</>}
       {me.limits.live > 0 && <><b>{hours(left.live)}</b> live · </>}
       <b>{left.fact}</b> fact checks · <b>{left.prep}</b> prep sheets
-      {me.paused && <> · <span className="error-inline">paused until the 1st (fair-use limit)</span></>}
+      {me.paused && <> · <span className="error-inline">{me.trialEnds ? "trial limit reached" : "paused until the 1st (fair-use limit)"}</span></>}
       {" · "}
-      <button className="link" onClick={() => showPlans()}>{me.plan === "free" ? "Upgrade" : "Plan & billing"}</button>
+      <button className="link" onClick={() => showPlans()}>{me.trialEnds ? "Start my plan now" : "Plan & billing"}</button>
     </p>
-  );
+  ));
   const upgradeBtn = (
     <button className="btn primary" style={{ marginTop: 8 }} onClick={() => showPlans()}>See plans</button>
   );
@@ -1613,6 +1643,12 @@ export default function Home() {
   }
 
   if (screen === "plans") {
+    const paying = Boolean(me && me.plan !== "free");
+    const ending = Boolean(me?.endsAt);
+    const trialing = Boolean(me?.trialEnds);
+    const offerTrial = Boolean(me && !paying && me.canTrial && me.trial);
+    const trialEndDate = me?.trial ? new Date(Date.now() + me.trial.days * 86400000).toLocaleDateString() : "";
+    const cancelPlan = () => changePlan("free");
     return (
       <div className="wrap" style={{ maxWidth: 900 }}>
         <header>
@@ -1620,20 +1656,39 @@ export default function Home() {
           {account}
         </header>
         <h1 className="screen-title">Plans</h1>
-        <p className="sub">Monthly limits reset on the 1st. Cancel any time.</p>
+        <p className="sub">
+          {offerTrial && me?.trial
+            ? `Start with a ${me.trial.days}-day trial${me.trial.feeCents ? ` for ${money(me.trial.feeCents)}` : ""}. Cancel any time.`
+            : "Monthly limits reset on the 1st. Cancel any time."}
+        </p>
         {planNote && <p className="error">{planNote}</p>}
         {meErr && <p className="error">{meErr}</p>}
         {me && !me.billing && <p className="error">Payments aren&apos;t switched on yet.</p>}
+        {trialing && me?.trialEnds && (
+          <div className="card trial-cta">
+            <b>Your {planName} ends {when(me.trialEnds)}.</b>
+            <p className="hint">
+              {ending
+                ? "You cancelled, so you won't be charged. Pick your plan again below to keep it."
+                : `Then your card is charged ${money(me.plans.find((p) => p.id === me.plan)?.priceCents ?? 0)} a month and you get the full plan. Start now to get the full plan today.`}
+            </p>
+            {!ending && (
+              <div className="row">
+                <button className="btn primary" disabled={Boolean(billingBusy)} onClick={startPlanNow}>
+                  {billingBusy === "now" ? "Starting…" : "Start my plan now"}
+                </button>
+                <button className="btn" disabled={Boolean(billingBusy)} onClick={cancelPlan}>
+                  {billingBusy === "free" ? "Cancelling…" : "Cancel trial"}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
         <div className="plans">
           {(me?.plans ?? []).map((p) => {
             const current = me?.plan === p.id;
-            const paying = Boolean(me && me.plan !== "free");
-            const ending = Boolean(me?.endsAt);
-            // Free users pick a paid plan. Paying users can pick any other plan, incl. Free,
-            // or their own plan again to undo a pending cancel.
-            const canPick =
-              Boolean(me?.billing) && !billingBusy &&
-              (paying ? (!current || ending) && !(p.id === "free" && ending) : p.priceCents > 0 && !current);
+            // No plan yet: pick one. Paying: pick another plan, or their own again to undo a pending cancel.
+            const canPick = Boolean(me?.billing) && !billingBusy && (paying ? !current || ending : !current);
             const picked = pickedPlan === p.id;
             return (
               <button
@@ -1645,10 +1700,13 @@ export default function Home() {
                 onClick={() => setPickedPlan(picked ? "" : p.id)}
               >
                 <h2>{p.name}</h2>
-                <div className="price">{money(p.priceCents)}<span>{p.priceCents ? " / month" : ""}</span></div>
+                <div className="price">{money(p.priceCents)}<span> / month</span></div>
+                {offerTrial && me?.trial && (
+                  <p className="trial-tag">{me.trial.days}-day trial{me.trial.feeCents ? ` · ${money(me.trial.feeCents)}` : ""}</p>
+                )}
                 <p className="hint">{p.blurb}</p>
                 <ul>
-                  <li>{p.limits.live > 0 ? `${hours(p.limits.live)} of live comebacks` : "No live comebacks"}</li>
+                  <li>{hours(p.limits.live)} of live comebacks</li>
                   <li>{p.limits.fact} fact checks</li>
                   <li>{p.limits.prep} prep sheets</li>
                 </ul>
@@ -1657,33 +1715,50 @@ export default function Home() {
             );
           })}
         </div>
+        {offerTrial && me?.trial && (
+          <p className="hint">
+            <Link href="/demo">▶ Watch the 30-second demo</Link> first if you like. The trial includes {hours(me.trial.limits.live)} of live help, {me.trial.limits.fact} fact checks and {me.trial.limits.prep} prep sheets. One trial per account.
+          </p>
+        )}
         {(() => {
           const chosen = me?.plans.find((p) => p.id === pickedPlan);
           if (!chosen) return me ? <p className="hint">Tap a plan to select it. Tap again to unselect.</p> : null;
-          const paying = me?.plan !== "free";
           const label = !paying
-            ? `Continue with ${chosen.name} · ${money(chosen.priceCents)}/month`
+            ? offerTrial && me?.trial
+              ? `Start ${me.trial.days}-day ${chosen.name} trial${me.trial.feeCents ? ` · ${money(me.trial.feeCents)}` : ""}`
+              : `Continue with ${chosen.name} · ${money(chosen.priceCents)}/month`
             : chosen.id === me?.plan
               ? `Keep ${chosen.name}`
-              : chosen.id === "free"
-                ? "Move to Free when this month ends"
-                : `Switch to ${chosen.name} · ${money(chosen.priceCents)}/month`;
+              : `Switch to ${chosen.name} · ${money(chosen.priceCents)}/month`;
           return (
             <div className="plan-go">
               <button className="btn big primary" disabled={Boolean(billingBusy)} onClick={() => (paying ? changePlan(chosen.id) : openBilling(chosen.id))}>
                 {billingBusy ? (paying ? "Saving…" : "Opening…") : label}
               </button>
-              {paying && chosen.id !== "free" && chosen.id !== me?.plan && (
-                <p className="hint">Takes effect now. Stripe charges or credits the difference for the rest of the month.</p>
+              {offerTrial && me?.trial && (
+                <p className="hint">
+                  {me.trial.feeCents ? `You pay ${money(me.trial.feeCents)} today. ` : "Nothing to pay today. "}
+                  Unless you cancel before {trialEndDate}, your card is charged {money(chosen.priceCents)} then and every month after until you cancel.
+                </p>
+              )}
+              {paying && chosen.id !== me?.plan && (
+                <p className="hint">{trialing ? "Your trial carries on with the new plan." : "Takes effect now. Stripe charges or credits the difference for the rest of the month."}</p>
               )}
               <button className="link" disabled={Boolean(billingBusy)} onClick={() => setPickedPlan("")}>Change plan</button>
             </div>
           );
         })()}
-        {me && me.plan !== "free" && (
-          <button className="btn" disabled={Boolean(billingBusy)} onClick={() => openBilling()}>
-            {billingBusy === "portal" ? "Opening…" : "Change card or see invoices"}
-          </button>
+        {paying && (
+          <div className="row">
+            <button className="btn" disabled={Boolean(billingBusy)} onClick={() => openBilling()}>
+              {billingBusy === "portal" ? "Opening…" : "Manage billing (card, invoices)"}
+            </button>
+            {!trialing && !ending && (
+              <button className="link" disabled={Boolean(billingBusy)} onClick={cancelPlan}>
+                {billingBusy === "free" ? "Cancelling…" : "Cancel plan at the end of this month"}
+              </button>
+            )}
+          </div>
         )}
       </div>
     );
@@ -1746,7 +1821,7 @@ export default function Home() {
           </div>
 
           <button className="btn big primary" onClick={goLive} style={{ marginTop: 16 }}>
-            {me && me.limits.live <= 0 ? "● Go live (Mid & Premium)" : "● Go live"}
+            ● Go live
           </button>
           {!supported && (
             <p className="error">
@@ -2602,7 +2677,7 @@ export default function Home() {
             <button className="x" onClick={() => { setLiveErr(""); setAskErr(""); setFactErr(""); }}>×</button>
           </div>
         )}
-        {((liveErr && /live hours|fair-use|paid plans/.test(liveErr)) || factUpgrade) && me?.plan !== "premium" && upgradeBtn}
+        {((liveErr && /live hours|fair-use|trial/.test(liveErr)) || factUpgrade) && me?.plan !== "premium" && upgradeBtn}
         <form className="cl-input" onSubmit={(e) => { e.preventDefault(); rebut(); }}>
           {supported && (
             <button

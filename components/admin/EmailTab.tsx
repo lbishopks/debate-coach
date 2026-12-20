@@ -11,13 +11,13 @@ const when = (t: number) => new Date(t).toLocaleString(undefined, { month: "shor
 const START = {
   subject: "{first}, win your next debate with live help",
   message:
-    "Hi {first},\n\nThanks for trying Debate Coach on the Free plan.\n\nUpgrade to Mid and get live help while you debate: instant comebacks, fact checks with sources, and ready answers for whatever your opponent says next.\n\nUpgrade today and be ready for your next debate.",
+    "Hi {first},\n\nThanks for signing up for Debate Coach.\n\nStart your 3-day trial and get live help while you debate: instant comebacks, fact checks with sources, and ready answers for whatever your opponent says next.\n\nStart today and be ready for your next debate.",
   button: "Upgrade now",
   plan: "mid" as "mid" | "premium",
   code: "",
 };
 
-/** Owner-only: email an offer to every Free user who said yes to offer emails. */
+/** Owner-only: email an offer to everyone without a plan who said yes to offer emails. */
 export default function EmailTab({ call }: { call: Call }) {
   const [st, setSt] = useState<Status | null>(null);
   const [loadErr, setLoadErr] = useState("");
@@ -63,7 +63,7 @@ export default function EmailTab({ call }: { call: Call }) {
       const d = await call<{ sent: number; failed?: number; errors?: string[] }>("/api/admin/email", { ...f, ...body });
       if (label === "test") setMsg(`Test email sent to ${testTo}. Check your inbox (and spam folder).`);
       else {
-        setMsg(`Sent to ${d.sent} Free users.${d.failed ? ` ${d.failed} failed: ${d.errors?.join("; ")}` : ""}`);
+        setMsg(`Sent to ${d.sent} people.${d.failed ? ` ${d.failed} failed: ${d.errors?.join("; ")}` : ""}`);
         setConfirm(false);
         load();
       }
@@ -79,7 +79,7 @@ export default function EmailTab({ call }: { call: Call }) {
   return (
     <>
       <div className="adm-bar">
-        <span className="hint">Email Free users an offer to upgrade. Only people who said yes to offer emails get it.</span>
+        <span className="hint">Email people who signed up but have no plan an offer to start one. Only people who said yes to offer emails get it.</span>
         <button className="btn small" onClick={load}>↻ Refresh</button>
       </div>
       {loadErr && <p className="error">{loadErr}</p>}
@@ -110,7 +110,7 @@ export default function EmailTab({ call }: { call: Call }) {
       <div className="card stack">
         <div className="adm-bar" style={{ margin: 0 }}>
           <h2 style={{ margin: 0 }}>New offer email</h2>
-          {st && <span className="adm-pill free">{st.audience} Free users will get it</span>}
+          {st && <span className="adm-pill free">{st.audience} people without a plan will get it</span>}
         </div>
         <div>
           <label>Subject</label>
@@ -162,7 +162,7 @@ export default function EmailTab({ call }: { call: Call }) {
         <h3 className="adm-h3">2. Send to everyone</h3>
         {confirm ? (
           <div className="adm-actions">
-            <span className="hint">Email this to {st?.audience} Free users now? It can&apos;t be unsent.</span>
+            <span className="hint">Email this to {st?.audience} people now? It can&apos;t be unsent.</span>
             <button className="btn small primary" disabled={Boolean(busy)} onClick={() => send({ sendAll: true, expect: st?.audience }, "all")}>
               {busy === "all" ? "Sending…" : `Yes, send to ${st?.audience}`}
             </button>
@@ -170,7 +170,7 @@ export default function EmailTab({ call }: { call: Call }) {
           </div>
         ) : (
           <button className="btn primary big" disabled={!ready || Boolean(busy) || !st?.audience} onClick={() => setConfirm(true)}>
-            ✉ Send to {st?.audience ?? 0} Free users
+            ✉ Send to {st?.audience ?? 0} people
           </button>
         )}
         {msg && <p className="adm-ok">✓ {msg}</p>}

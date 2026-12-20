@@ -16,15 +16,30 @@ export function redis(): Redis {
 export const month = () => new Date().toISOString().slice(0, 7);
 
 const KEEP = 60 * 60 * 24 * 40; // keep monthly counters ~40 days
-const useKey = (uid: string, m: Meter) => `use:${uid}:${month()}:${m}`;
-const costKey = (uid: string) => `cost:${uid}:${month()}`;
+
+// During a 3-day trial, usage is counted for the whole trial (not per month), so a trial that
+// crosses the 1st doesn't get a second allowance. lib/billing.ts sets this while a trial runs.
+const periodKey = (uid: string) => `period:${uid}`;
+export async function setTrialPeriod(uid: string, trialEndMs: number | null) {
+  const r = redis();
+  if (!trialEndMs) return void (await r.del(periodKey(uid)));
+  const sec = Math.ceil((trialEndMs - Date.now()) / 1000);
+  if (sec > 0) await r.set(periodKey(uid), `trial${trialEndMs}`, { ex: sec });
+}
+/** "2026-12", or "trial<end>" while on a trial. */
+async function periodOf(uid: string) {
+  return (await redis().get<string>(periodKey(uid))) ?? month();
+}
+const useKey = (uid: string, m: Meter, p: string) => `use:${uid}:${p}:${m}`;
+const costKey = (uid: string, p: string) => `cost:${uid}:${p}`;
 
 export async function getUsage(uid: string) {
+  const p = await periodOf(uid);
   const [live, fact, prep, cost] = await redis().mget<(number | null)[]>(
-    useKey(uid, "live"),
-    useKey(uid, "fact"),
-    useKey(uid, "prep"),
-    costKey(uid)
+    useKey(uid, "live", p),
+    useKey(uid, "fact", p),
+    useKey(uid, "prep", p),
+    costKey(uid, p)
   );
   return {
     live: Number(live ?? 0),
@@ -36,7 +51,7 @@ export async function getUsage(uid: string) {
 
 /** Adds `n` to a meter if that stays within `limit`. Returns the new total, or null if over. */
 export async function consume(uid: string, m: Meter, limit: number, n = 1): Promise<number | null> {
-  const key = useKey(uid, m);
+  const key = useKey(uid, m, await periodOf(uid));
   const r = redis();
   const v = await r.incrby(key, n);
   if (v === n) await r.expire(key, KEEP);
@@ -65,7 +80,7 @@ export async function chargeLive(uid: string, limit: number): Promise<number | n
     minutes = Math.floor((now - last) / 60_000);
     if (minutes === 0) {
       // Still inside a paid minute; only check there is time left.
-      const used = Number((await r.get<number>(useKey(uid, "live"))) ?? 0);
+      const used = Number((await r.get<number>(useKey(uid, "live", await periodOf(uid)))) ?? 0);
       return used <= limit ? 0 : null;
     }
     next = last + minutes * 60_000;
@@ -79,7 +94,7 @@ export async function chargeLive(uid: string, limit: number): Promise<number | n
 }
 
 export async function refund(uid: string, m: Meter, n = 1) {
-  await redis().decrby(useKey(uid, m), n);
+  await redis().decrby(useKey(uid, m, await periodOf(uid)), n);
 }
 
 const dayKey = () => `cost:all:day:${new Date().toISOString().slice(0, 10)}`;
@@ -110,9 +125,10 @@ export async function addCost(uid: string, dollars: number) {
   const micros = Math.max(0, Math.round(dollars * 1e6));
   if (!micros) return;
   const r = redis();
+  const ck = costKey(uid, await periodOf(uid));
   const p = r.pipeline();
-  p.incrby(costKey(uid), micros);
-  p.expire(costKey(uid), KEEP);
+  p.incrby(ck, micros);
+  p.expire(ck, KEEP);
   p.incrby(`cost:all:${month()}`, micros);
   p.incrby(dayKey(), micros);
   p.expire(dayKey(), 60 * 60 * 24 * 3);

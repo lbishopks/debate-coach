@@ -1,9 +1,9 @@
 // Stripe subscriptions. Keys come from the Stripe integration on the Vercel Marketplace.
 // No webhook to set up: the app asks Stripe for a user's plan and remembers the answer for an hour.
 import Stripe from "stripe";
-import { PAID, PLANS, lookupKey, type PlanId } from "@/lib/plans";
+import { PAID, PLANS, TRIAL, lookupKey, type PlanId } from "@/lib/plans";
 import { planOverride } from "@/lib/flags";
-import { redis } from "@/lib/store";
+import { redis, setTrialPeriod } from "@/lib/store";
 
 let client: Stripe | null = null;
 export const billingReady = () => Boolean(process.env.STRIPE_SECRET_KEY);
@@ -48,18 +48,24 @@ export async function getPlan(uid: string, fresh = false): Promise<PlanId> {
   }
   let plan: PlanId = "free";
   let endsAt: number | null = null;
+  let trialEnd: number | null = null;
   const customer = await getCustomerId(uid);
   if (customer) {
     const subs = await stripe().subscriptions.list({ customer, status: "all", limit: 20 });
+    // Any subscription ever (even a cancelled trial) means this account has had its trial.
+    if (subs.data.length) await r.set(trialUsedKey(uid), 1);
     for (const s of subs.data) {
-      // past_due keeps access while Stripe retries the card.
+      // past_due keeps access while Stripe retries the card...
       if (!["active", "trialing", "past_due"].includes(s.status)) continue;
       for (const item of s.items.data) {
         const found = PAID.find((p) => item.price.lookup_key === lookupKey(p));
+        // ...except when the first payment after a trial failed: they never paid for a month.
+        if (found && s.status === "past_due" && s.trial_end && item.current_period_start <= s.trial_end) continue;
         if (found && (plan === "free" || found === "premium")) {
           plan = found;
           // Cancelled here or in Stripe's billing page: remember when it stops.
           endsAt = s.cancel_at ? s.cancel_at * 1000 : s.cancel_at_period_end ? item.current_period_end * 1000 : null;
+          trialEnd = s.status === "trialing" && s.trial_end ? s.trial_end * 1000 : null;
         }
       }
     }
@@ -67,7 +73,75 @@ export async function getPlan(uid: string, fresh = false): Promise<PlanId> {
   await r.set(planKey(uid), `${liveMode() ? "live:" : ""}${plan}`, { ex: PLAN_CACHE_SEC });
   if (endsAt) await r.set(`plan:ends:${uid}`, endsAt, { ex: PLAN_CACHE_SEC * 2 });
   else await r.del(`plan:ends:${uid}`);
+  if (trialEnd) await r.set(trialKey(uid), trialEnd, { ex: PLAN_CACHE_SEC * 2 });
+  else await r.del(trialKey(uid));
+  // A plan the owner gives is never a trial (getPlan returns early for those).
+  await setTrialPeriod(uid, trialEnd);
   return plan;
+}
+
+// ----- The paid 3-day trial (see TRIAL in lib/plans.ts) -----
+const trialKey = (uid: string) => `plan:trial:${uid}`;
+const trialUsedKey = (uid: string) => `trial:used:${uid}`;
+
+/**
+ * When this user's trial ends (ms since epoch), or null if they aren't on a trial.
+ * Call after getPlan, which keeps this up to date. A plan the owner gave them is never a trial.
+ */
+export async function trialEndsAt(uid: string): Promise<number | null> {
+  if (await planOverride(uid).catch(() => null)) return null;
+  const end = await redis().get<number>(trialKey(uid));
+  return end && end > Date.now() ? Number(end) : null;
+}
+
+/** True if this account may still start a trial (one per account). */
+export async function canTrial(uid: string): Promise<boolean> {
+  const r = redis();
+  if (await r.get(trialUsedKey(uid))) return false;
+  const customer = await getCustomerId(uid);
+  if (!customer) return true;
+  const subs = await stripe().subscriptions.list({ customer, status: "all", limit: 1 });
+  if (subs.data.length) {
+    await r.set(trialUsedKey(uid), 1);
+    return false;
+  }
+  return true;
+}
+
+/** The one-time Stripe price for the trial fee (made on first use, and again if TRIAL.feeCents changes). */
+export async function trialFeePrice(): Promise<string | null> {
+  if (TRIAL.feeCents <= 0) return null;
+  const s = stripe();
+  const key = "debatecoach_trial_fee";
+  const found = await s.prices.list({ lookup_keys: [key], active: true, limit: 1 });
+  const current = found.data[0];
+  if (current && current.unit_amount === TRIAL.feeCents) return current.id;
+  const product =
+    current && typeof current.product === "string"
+      ? current.product
+      : (await s.products.create({ name: `Debate Coach ${TRIAL.days}-day trial`, metadata: { trial: "fee" } })).id;
+  const price = await s.prices.create({
+    product,
+    currency: "usd",
+    unit_amount: TRIAL.feeCents,
+    lookup_key: key,
+    transfer_lookup_key: true,
+    nickname: `${TRIAL.days}-day trial fee`,
+  });
+  return price.id;
+}
+
+/** Ends a trial now so the full plan (and its first monthly charge) starts today. */
+export async function startPlanNow(uid: string) {
+  const found = await currentSub(uid);
+  if (!found || found.sub.status !== "trialing") throw new Error("NO_TRIAL");
+  // If the card fails, Stripe leaves the trial as it was and we tell the user.
+  const updated = await stripe().subscriptions.update(found.sub.id, { trial_end: "now", proration_behavior: "none", payment_behavior: "pending_if_incomplete" });
+  if (updated.pending_update) {
+    await getPlan(uid, true);
+    throw new Error("PAYMENT_NEEDED");
+  }
+  return getPlan(uid, true);
 }
 
 /** Finds (or creates) the Stripe price for a plan, matching the price set in lib/plans.ts. */

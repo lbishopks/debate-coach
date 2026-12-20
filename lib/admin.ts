@@ -317,7 +317,7 @@ export async function inviteUser(a: { email: string; plan: PlanId; mode: InviteM
     expiresInDays: 30,
     publicMetadata: { invitedPlan: plan, invitedAs: a.mode },
   });
-  const how = a.mode === "pay" ? `to sign up and pay for ${PLANS[plan].name}` : a.mode === "gift" ? `with ${PLANS[plan].name} free` : "on the Free plan";
+  const how = a.mode === "pay" ? `to sign up and pay for ${PLANS[plan].name}` : a.mode === "gift" ? `with ${PLANS[plan].name} free` : "and start a 3-day trial";
   await logAction(`Invited ${a.email} ${how}`);
   return inv.id;
 }
@@ -385,6 +385,8 @@ export async function userAction(uid: string, a: UserAction) {
     case "resetUsage": {
       const m = month();
       await r.del(`use:${uid}:${m}:live`, `use:${uid}:${m}:fact`, `use:${uid}:${m}:prep`, `cost:${uid}:${m}`);
+      const tp = await r.get<string>(`period:${uid}`); // on a trial: its counters too
+      if (tp) await r.del(`use:${uid}:${tp}:live`, `use:${uid}:${tp}:fact`, `use:${uid}:${tp}:prep`, `cost:${uid}:${tp}`);
       await logAction(`Reset this month's usage for ${who}`);
       break;
     }
