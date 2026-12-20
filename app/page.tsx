@@ -790,7 +790,7 @@ export default function Home() {
   }, [screen, topic, auto]);
 
   const goLive = () => {
-    if (me && me.limits.live <= 0) return showPlans("Live comebacks are on Mid and Premium. Pick a plan to go live.");
+    if (me && me.limits.live <= 0) return showPlans("Start your 3-day trial to go live.");
     if (me && liveLeft <= 0) return showPlans("You've used all your live hours this month. They reset on the 1st.");
     startHistory();
     setFact(null); // an old fact check must not show up in the new debate's chat
@@ -1396,7 +1396,7 @@ export default function Home() {
     if (!id) return;
     resumedRef.current = true;
     history.replaceState(null, "", "/");
-    if (me.limits.live <= 0) return showPlans("Live comebacks are on Mid and Premium. Pick a plan to keep debating.");
+    if (me.limits.live <= 0) return showPlans("Start your 3-day trial to keep debating.");
     if (liveLeft <= 0) return showPlans("You've used all your live hours this month. They reset on the 1st.");
     setResuming("Opening your debate…");
     getDebate(id)
@@ -1546,7 +1546,7 @@ export default function Home() {
   // Context sent with 👍 / 👎 so feedback can be grouped by topic and style.
   const fbCtx = { topic, tone: prefs.tone, style: prefs.style };
   // Context for "Adjust it" (rewrite an answer shorter, harsher, funnier, or the user's own way).
-  const adjCtx = { topic, side, prefs, onUpgrade: () => showPlans("Changing answers is part of live help on Mid and Premium.") };
+  const adjCtx = { topic, side, prefs, onUpgrade: () => showPlans("Start your 3-day trial to change answers.") };
   const aboutCtx = { open: setAboutItem };
   const aboutOverlay = () => aboutItem && (
     <div className="ask-overlay" role="dialog" aria-label="Ask about this">
@@ -1821,7 +1821,7 @@ export default function Home() {
           </div>
 
           <button className="btn big primary" onClick={goLive} style={{ marginTop: 16 }}>
-            {me && me.limits.live <= 0 ? "● Go live (Mid & Premium)" : "● Go live"}
+            ● Go live
           </button>
           {!supported && (
             <p className="error">
