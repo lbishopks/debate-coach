@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { VisitorLog } from "@/components/admin/Visitors";
 
 type Call = <T>(path: string, body?: object) => Promise<T>;
 type PlanId = "free" | "mid" | "premium";
@@ -51,6 +52,19 @@ function CopyLink({ url }: { url: string }) {
 
 /** Owner-only: make tracked links and see visits, sign-ups and paying users for each source. */
 export default function TrafficTab({ call }: { call: Call }) {
+  const [view, setView] = useState<"sources" | "visitors">("sources");
+  return (
+    <>
+      <div className="tr-ranges" style={{ marginBottom: 12 }}>
+        <button className={`chip${view === "sources" ? " on" : ""}`} onClick={() => setView("sources")}>Sources and links</button>
+        <button className={`chip${view === "visitors" ? " on" : ""}`} onClick={() => setView("visitors")}>Every visitor</button>
+      </div>
+      {view === "sources" ? <SourcesView call={call} /> : <VisitorLog call={call} />}
+    </>
+  );
+}
+
+function SourcesView({ call }: { call: Call }) {
   const [days, setDays] = useState(30);
   const [r, setR] = useState<Report | null>(null);
   const [err, setErr] = useState("");

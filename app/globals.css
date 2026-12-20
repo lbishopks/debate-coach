@@ -843,3 +843,17 @@ textarea.beliefs { min-height: 70px; }
 .tr-lead { background: var(--panel2); border-radius: 10px; padding: 8px 10px; font-size: 14px; }
 .tr-lead a { color: var(--accent2); }
 .tr-remove { font-size: 13px; text-align: left; }
+
+/* Visitor log (components/admin/Visitors.tsx) */
+.vs-search { flex: 1; min-width: 0; }
+.vs-list { display: grid; gap: 8px; }
+.vs-row { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
+.adm-sheet .vs-row { background: var(--panel2); }
+.vs-head { display: block; width: 100%; text-align: left; background: none; border: 0; color: inherit; padding: 10px 12px; cursor: pointer; }
+.vs-top { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.vs-top .hint { white-space: nowrap; font-size: 12px; }
+.vs-sub { font-size: 13px; color: var(--muted); margin-top: 3px; display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; }
+.vs-src { color: var(--accent2); }
+.vs-body { border-top: 1px solid var(--line); padding: 8px 12px 10px; font-size: 14px; line-height: 1.6; word-break: break-word; }
+.vs-body code { color: var(--text); }
+.vs-more { font-size: 13px; color: var(--accent2); }
