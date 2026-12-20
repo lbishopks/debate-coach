@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { TERMS_VERSION, recordAcceptance } from "@/lib/legal";
 import { ProfileInput, getProfile, saveProfile, signupComplete } from "@/lib/profile";
 import { setupError } from "@/lib/guard";
+import { LAST_COOKIE, SRC_COOKIE, cookieOf, readTouch } from "@/lib/traffic";
 
 export const dynamic = "force-dynamic";
 
@@ -51,7 +52,10 @@ export async function POST(req: Request) {
     const acct = await accountEmail(userId);
     if (!acct.email) return NextResponse.json({ error: "Your account has no email address. Log out and sign up again." }, { status: 400 });
     const ip = req.headers.get("x-forwarded-for")?.split(",")[0].trim() || "unknown";
-    await saveProfile(userId, parsed.data, acct.email);
+    await saveProfile(userId, parsed.data, acct.email, {
+      first: readTouch(cookieOf(req, SRC_COOKIE)),
+      last: readTouch(cookieOf(req, LAST_COOKIE)),
+    });
     await recordAcceptance(userId, ip, req.headers.get("user-agent") ?? "");
     // Put the name on the login account too, so the control panel's search finds people by name.
     if (acct.firstName !== parsed.data.firstName || acct.lastName !== parsed.data.lastName) {

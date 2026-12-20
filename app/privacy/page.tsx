@@ -114,7 +114,9 @@ export default function Privacy() {
       <h2>8. Cookies and storage in your browser</h2>
       <p>
         We use cookies needed to keep you logged in, and your browser&apos;s storage to save settings and recent items on your device.
-        We do not use advertising cookies.
+        We also set our own cookie that remembers which link or website first brought you here (for example an ad or a post),
+        and we save it with your account when you sign up, so we know which of our ads and posts work. We do not share it with
+        advertisers, and we do not use advertising cookies.
       </p>
 
       <h2>9. Security</h2>

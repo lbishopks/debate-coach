@@ -9,6 +9,7 @@ import { PAID, PLANS, lookupKey, type PlanId } from "@/lib/plans";
 import { DEFAULT_DAILY_LIMIT, SWITCH_KEYS, disabledKey, isDisabled, overrideKey, planOverride, switches } from "@/lib/flags";
 import { formatPhone, getProfiles, type Profile } from "@/lib/profile";
 import { getUsage, month, redis, spentToday } from "@/lib/store";
+import { getLinks, lastDays, sourceName, visitCounts, type TrackedLink } from "@/lib/traffic";
 
 // ---------- who may open the control panel ----------
 
@@ -185,6 +186,7 @@ export type AdminUser = {
   costCeiling: number;
   stripeUrl: string | null;
   contact: Profile | null;
+  cameFrom: { name: string; campaign?: string; site?: string; page?: string; at?: number; later?: string } | null; // null = details not given yet
 };
 
 export async function listUsers(opts: { q?: string; page?: number; perPage?: number }) {
@@ -195,7 +197,7 @@ export async function listUsers(opts: { q?: string; page?: number; perPage?: num
     clerk.users.getUserList({ limit: perPage, offset: page * perPage, query: opts.q || undefined, orderBy: "-created_at" }),
     payingUsers(),
   ]);
-  const contacts = await getProfiles(res.data.map((u) => u.id));
+  const [contacts, links] = await Promise.all([getProfiles(res.data.map((u) => u.id)), getLinks()]);
   const users: AdminUser[] = await Promise.all(
     res.data.map(async (u, i) => {
       const [usage, gifted, disabled] = await Promise.all([getUsage(u.id), planOverride(u.id), isDisabled(u.id)]);
@@ -219,6 +221,13 @@ export async function listUsers(opts: { q?: string; page?: number; perPage?: num
         costCeiling: p.costCeiling,
         stripeUrl: paid ? stripeUrl(paid.customer) : null,
         contact: contacts[i],
+        cameFrom: (() => {
+          const c = contacts[i];
+          if (!c) return null;
+          const s = c.source;
+          if (!s) return { name: sourceName("unknown") };
+          return { name: sourceName(s.s, links), campaign: s.c, site: s.ref, page: s.page, at: s.t, later: c.lastSource ? sourceName(c.lastSource.s, links) : undefined };
+        })(),
       };
     })
   );
@@ -234,6 +243,7 @@ export type ContactRow = {
   plan: PlanId;
   disabled: boolean;
   contact: Profile | null;
+  paid: { plan: PlanId; status: string } | null; // from Stripe: active, trialing or past_due
 };
 
 /** All users (up to 10,000), with their plan and contact details. */
@@ -269,6 +279,7 @@ export async function allContacts(): Promise<ContactRow[]> {
       plan: gift ?? paying.get(u.id)?.plan ?? recent ?? "free",
       disabled: Boolean(disabled[i]) || u.banned,
       contact: contacts[i],
+      paid: paying.has(u.id) ? { plan: paying.get(u.id)!.plan, status: paying.get(u.id)!.status } : null,
     };
   });
 }
@@ -280,17 +291,60 @@ const csvCell = (v: unknown) => {
 };
 
 /** Spreadsheet of every user's contact details. */
-export function contactsCsv(rows: ContactRow[]): string {
-  const head = ["First name", "Last name", "Email", "Phone", "Street address", "Apt/suite", "City", "State", "ZIP", "Plan", "Offer emails OK", "Joined", "Details given", "Account off"];
+export function contactsCsv(rows: ContactRow[], links: Record<string, TrackedLink> = {}): string {
+  const head = ["First name", "Last name", "Email", "Phone", "Street address", "Apt/suite", "City", "State", "ZIP", "Plan", "Offer emails OK", "Joined", "Details given", "Account off", "Came from", "Campaign", "Sent by website", "Later came from"];
   const lines = rows.map((u) => {
     const c = u.contact;
     return [
       c?.firstName, c?.lastName, u.email, c ? formatPhone(c.phone) : "", c?.address, c?.address2, c?.city, c?.state, c?.zip,
       PLANS[u.plan].name, c ? (c.marketing ? "yes" : "no") : "", new Date(u.createdAt).toISOString().slice(0, 10),
       c ? "yes" : "not yet", u.disabled ? "yes" : "",
+      c?.source ? sourceName(c.source.s, links) : c ? sourceName("unknown") : "", c?.source?.c, c?.source?.ref,
+      c?.lastSource ? sourceName(c.lastSource.s, links) : "",
     ].map(csvCell).join(",");
   });
   return [head.join(","), ...lines].join("\r\n") + "\r\n";
+}
+
+// ---------- traffic: where visitors and sign-ups come from ----------
+
+export type TrafficLead = { id: string; name: string; email: string; phone: string; joined: number; plan: PlanId; status: string | null; campaign?: string; ref?: string; later?: string };
+export type TrafficRow = { source: string; name: string; link: TrackedLink | null; visits: number; newVisitors: number; signups: number; trials: number; paying: number; leads: TrafficLead[] };
+
+/** Visits, sign-ups (contact details given), trials and paying users per source over the last `days` days. */
+export async function trafficReport(days: number) {
+  const dayList = lastDays(days);
+  const since = new Date(dayList[0]).getTime();
+  const [{ visits, fresh, perDay }, links, people] = await Promise.all([visitCounts(dayList), getLinks(), allContacts()]);
+  const rows = new Map<string, TrafficRow>();
+  const row = (s: string) => {
+    let r = rows.get(s);
+    if (!r) {
+      r = { source: s, name: sourceName(s, links), link: links[s] ?? null, visits: 0, newVisitors: 0, signups: 0, trials: 0, paying: 0, leads: [] };
+      rows.set(s, r);
+    }
+    return r;
+  };
+  for (const s of Object.keys(links)) row(s);
+  for (const [s, n] of Object.entries(visits)) row(s).visits = n;
+  for (const [s, n] of Object.entries(fresh)) row(s).newVisitors = n;
+  for (const u of people) {
+    const c = u.contact;
+    if (!c || c.createdAt < since) continue;
+    const r = row(c.source?.s ?? "unknown");
+    r.signups++;
+    if (u.paid?.status === "trialing") r.trials++;
+    else if (u.paid) r.paying++;
+    if (r.leads.length < 300)
+      r.leads.push({
+        id: u.id, name: `${c.firstName} ${c.lastName}`.trim(), email: u.email, phone: formatPhone(c.phone), joined: c.createdAt,
+        plan: u.plan, status: u.paid?.status ?? null, campaign: c.source?.c, ref: c.source?.ref,
+        later: c.lastSource ? sourceName(c.lastSource.s, links) : undefined,
+      });
+  }
+  const list = [...rows.values()].sort((a, b) => b.signups - a.signups || b.visits - a.visits || Number(Boolean(b.link)) - Number(Boolean(a.link)));
+  const totals = list.reduce((t, r) => ({ visits: t.visits + r.visits, newVisitors: t.newVisitors + r.newVisitors, signups: t.signups + r.signups, trials: t.trials + r.trials, paying: t.paying + r.paying }), { visits: 0, newVisitors: 0, signups: 0, trials: 0, paying: 0 });
+  return { days, rows: list, totals, perDay };
 }
 
 // ---------- invite a user ----------
