@@ -2,10 +2,10 @@
 import { auth } from "@clerk/nextjs/server";
 import * as Sentry from "@sentry/nextjs";
 import { NextResponse } from "next/server";
-import { getPlan } from "@/lib/billing";
+import { getPlan, trialEndsAt } from "@/lib/billing";
 import { isDisabled, switches } from "@/lib/flags";
 import { signupComplete } from "@/lib/profile";
-import { COMEBACKS_PER_MINUTE, PLANS, type Meter, type Plan } from "@/lib/plans";
+import { COMEBACKS_PER_MINUTE, PLANS, effectivePlan, type Meter, type Plan } from "@/lib/plans";
 import { headers } from "next/headers";
 import { addCost, chargeLive, consume, freeUseByIp, getUsage, rateLimit, redis, spentToday } from "@/lib/store";
 
@@ -16,7 +16,8 @@ const FREE_PER_IP = 2;
 
 const DEEPGRAM_PER_MIN = 0.0068; // dollars: Deepgram nova-3 streaming $0.0048 + speaker detection (diarization) $0.0020
 
-export type Who = { uid: string; plan: Plan };
+/** plan has the trial limits during a trial; trialEnds is when the trial ends (ms), or null. */
+export type Who = { uid: string; plan: Plan; trialEnds: number | null };
 
 /** Remembers for a few minutes whether this user is listening through Deepgram. */
 const DEEPGRAM_FLAG_SECONDS = 150; // a little over two keepalives
@@ -48,7 +49,9 @@ export async function whoIs(opts: { terms?: boolean } = {}): Promise<Who | NextR
         return deny("Please finish signing up first (your contact details and the Terms). Open the app's home page to do it.", 403, { needTerms: true });
       }
     }
-    return { uid: userId, plan: PLANS[await getPlan(userId)] };
+    const plan = PLANS[await getPlan(userId)];
+    const trialEnds = plan.priceCents > 0 ? await trialEndsAt(userId) : null;
+    return { uid: userId, plan: effectivePlan(plan, Boolean(trialEnds)), trialEnds };
   } catch (err) {
     return setupError(err);
   }
@@ -63,6 +66,8 @@ export function setupError(err: unknown) {
   return deny("Something went wrong checking your plan.", 500);
 }
 
+const trialUsedUp = "You've used what the trial includes. Tap See plans and \"Start my plan now\" to keep going.";
+
 const WHAT: Record<Meter, string> = { live: "live help", fact: "fact checks", prep: "prep sheets" };
 
 /**
@@ -76,7 +81,7 @@ export async function allow(m: Meter, opts: { chargeTime?: boolean; deepgram?: b
   try {
     const limit = plan.limits[m];
     if (limit <= 0) {
-      return deny(`${WHAT[m][0].toUpperCase() + WHAT[m].slice(1)} is on the paid plans. Upgrade to use it.`, 402, { upgrade: true });
+      return deny("Start your 3-day trial to use Debate Coach. Tap See plans.", 402, { upgrade: true });
     }
     const sw = await switches();
     if (sw.paused) return deny("Debate Coach is paused for a few minutes. Please try again soon.", 503);
@@ -86,6 +91,7 @@ export async function allow(m: Meter, opts: { chargeTime?: boolean; deepgram?: b
     }
     const usage = await getUsage(uid);
     if (usage.cost >= plan.costCeiling) {
+      if (who.trialEnds) return deny(trialUsedUp, 402, { upgrade: true, trial: true });
       return deny("You've reached this month's fair-use limit. It resets on the 1st.", 402, { upgrade: plan.id !== "premium" });
     }
     if (plan.id === "free") {
@@ -105,13 +111,17 @@ export async function allow(m: Meter, opts: { chargeTime?: boolean; deepgram?: b
       // once-a-minute keepalive) say so; that is remembered for a few minutes.
       if (opts.deepgram) await markDeepgramInUse(uid);
       const minutes = await chargeLive(uid, limit);
-      if (minutes === null) return deny("You've used all your live hours this month.", 402, { upgrade: plan.id !== "premium" });
+      if (minutes === null) {
+        if (who.trialEnds) return deny(trialUsedUp, 402, { upgrade: true, trial: true });
+        return deny("You've used all your live hours this month.", 402, { upgrade: plan.id !== "premium" });
+      }
       // Count listening cost only for minutes this user actually streams to Deepgram, not when
       // their browser falls back to its own built-in listening.
       if (minutes && process.env.DEEPGRAM_API_KEY && (await deepgramInUse(uid))) await addCost(uid, minutes * DEEPGRAM_PER_MIN);
       return who;
     }
     if ((await consume(uid, m, limit)) === null) {
+      if (who.trialEnds) return deny(trialUsedUp, 402, { upgrade: true, trial: true });
       return deny(`You've used all ${limit} ${WHAT[m]} for this month.`, 402, { upgrade: plan.id !== "premium" });
     }
     return who;

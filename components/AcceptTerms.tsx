@@ -13,7 +13,7 @@ const EMPTY: Fields = { firstName: "", lastName: "", address: "", address2: "", 
 
 /**
  * Finish signing up: contact details (all required), the Terms agreement, and the offer-email choice.
- * Shown after sign-up for every plan (Free included), and again whenever the Terms change: nothing works until it's done.
+ * Shown after sign-up for every account, and again whenever the Terms change: nothing works until it's done.
  */
 export default function AcceptTerms({ version, onDone, onSignOut }: { version: string; onDone: () => void; onSignOut: () => void }) {
   const [f, setF] = useState<Fields>(EMPTY);
@@ -80,7 +80,7 @@ export default function AcceptTerms({ version, onDone, onSignOut }: { version: s
       <p className="sub">
         {returning
           ? "Our Terms changed. Check your details are still right, then agree to continue."
-          : "Every account needs these details, including the Free plan. It takes a minute."}
+          : "Every account needs these details. It takes a minute."}
       </p>
       <form className="card stack" onSubmit={submit}>
         <h2 style={{ margin: 0 }}>Your contact details</h2>

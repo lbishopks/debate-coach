@@ -1,4 +1,4 @@
-// Offer emails to Free users, sent through Resend (resend.com). Needs in Vercel:
+// Offer emails to people without a plan, sent through Resend (resend.com). Needs in Vercel:
 //   RESEND_API_KEY    the API key from Resend (thedebate.app must be verified there as a sending domain)
 //   BUSINESS_ADDRESS  the company's postal address, printed at the bottom of every offer email (US law, CAN-SPAM)
 //   MAIL_FROM         optional, default "Debate Coach <offers@thedebate.app>"

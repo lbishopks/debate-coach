@@ -12,7 +12,7 @@ export const LEGAL = {
   logDays: Number(process.env.LOG_RETENTION_DAYS) || 90,
 };
 
-export const TERMS_VERSION = "2026-12-20";
+export const TERMS_VERSION = "2026-12-20b";
 
 const key = (uid: string) => `terms:${uid}`;
 

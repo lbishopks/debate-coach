@@ -30,7 +30,7 @@ export default function Terms() {
       <p>
         You must be at least 18 years old and able to form a binding contract to use the Service. By using it you confirm that you
         are. You are responsible for keeping your login secure and for everything that happens under your account. Tell us right
-        away at {EMAIL} if you think someone else has used your account. To open any account, including a free one, you must give
+        away at {EMAIL} if you think someone else has used your account. To open any account you must give
         your true full name, street address, city, state, ZIP code, phone number and email, and keep them up to date. We may
         turn off accounts with false or missing details.
       </p>
@@ -100,7 +100,10 @@ export default function Terms() {
         Paid plans are billed in advance each month through our payment processor (Stripe) and renew automatically until you
         cancel. You can cancel at any time in the app; your plan then stays active until the end of the period you already paid
         for. Except where the law requires otherwise, payments are non-refundable and we do not give refunds or credits for
-        partial months, unused time or unused features. We may change prices, plan limits and features; price changes apply from
+        partial months, unused time or unused features. New accounts can start one paid trial of a plan. The trial fee shown
+        before you pay is charged when the trial starts and is non-refundable. When the trial ends, the plan&apos;s monthly price
+        is charged to the card you gave and renews each month until you cancel; cancel before the trial ends and you are not
+        charged for the month. Trials have lower usage limits than the full plan. We may change prices, plan limits and features; price changes apply from
         your next billing period after we tell you. Plans have monthly usage limits and fair-use limits, and we may pause AI
         features at any time to protect the Service. Taxes, if any, are your responsibility.
       </p>

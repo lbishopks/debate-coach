@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { SignInButton, SignUpButton } from "@clerk/nextjs";
-import { PLANS, type PlanId } from "@/lib/plans";
+import { PAID, PLANS, TRIAL, dollars, type PlanId } from "@/lib/plans";
 import { Rich } from "@/components/Cards";
 import "./landing.css";
 
@@ -17,18 +17,20 @@ function perks(id: PlanId): string[] {
   const p = PLANS[id];
   const hrs = p.limits.live / 60;
   const out: string[] = [];
-  out.push(hrs > 0 ? `${hrs} hours of live help a month` : "No live help (upgrade any time)");
+  out.push(`${hrs} hours of live help a month`);
   out.push(`${p.limits.fact} fact checks with sources`);
   out.push(`${p.limits.prep} prep sheets`);
   out.push(`Keeps your last ${p.keepHistory} debates`);
-  if (id !== "free") out.push("Comebacks, kill shots, fallacy spotter, scorecard");
+  out.push("Comebacks, kill shots, fallacy spotter, scorecard");
   return out;
 }
 
-const price = (id: PlanId) => (PLANS[id].priceCents === 0 ? "$0" : `$${(PLANS[id].priceCents / 100).toFixed(2).replace(/\.00$/, "")}`);
+const price = (id: PlanId) => dollars(PLANS[id].priceCents);
+/** "3-day trial for $1" */
+const TRIAL_TEXT = `${TRIAL.days}-day trial${TRIAL.feeCents ? ` for ${dollars(TRIAL.feeCents)}` : ""}`;
 
-// After signing up for a paid plan, the app sends them straight to checkout for it.
-const afterSignUp = (id: PlanId) => (id === "free" ? "/" : `/?welcome=1&plan=${id}`);
+// After signing up, the app sends them straight to checkout for the plan they picked (Mid if none).
+const afterSignUp = (id: PlanId) => `/?welcome=1&plan=${id === "free" ? "mid" : id}`;
 
 // Came from an offer email (/?welcome=1&plan=mid) while logged out: keep the offer through logging in,
 // so the app opens payment for that plan afterwards.
@@ -42,10 +44,10 @@ function useOfferUrl() {
   return url;
 }
 
-function SignUpCta({ label = "Create a free account", plan = "free" as PlanId, className = "btn big primary" }) {
+function SignUpCta({ label = `Start your ${TRIAL_TEXT}`, plan = "free" as PlanId, className = "btn big primary" }) {
   const offer = useOfferUrl();
   return (
-    <SignUpButton mode="modal" forceRedirectUrl={plan === "free" ? offer : afterSignUp(plan)} signInForceRedirectUrl={offer}>
+    <SignUpButton mode="modal" forceRedirectUrl={plan === "free" && offer !== "/" ? offer : afterSignUp(plan)} signInForceRedirectUrl={offer}>
       <button className={className}>{label}</button>
     </SignUpButton>
   );
@@ -93,7 +95,7 @@ export function Landing() {
             <SignUpCta />
             <LogIn className="btn big" />
           </div>
-          <p className="hint">Free plan, no card needed. Works for TikTok, YouTube, Twitch, X Spaces, Discord, podcasts or in person.</p>
+          <p className="hint">{TRIAL_TEXT[0].toUpperCase() + TRIAL_TEXT.slice(1)}, then from {price("mid")}/month. Cancel any time. Works for TikTok, YouTube, Twitch, X Spaces, Discord, podcasts or in person.</p>
         </div>
 
         <div className="lp-phone" aria-label="Example of the live screen">
@@ -140,20 +142,21 @@ export function Landing() {
 
       <section className="lp-section" id="pricing">
         <h2>Pricing</h2>
-        <p className="sub">Start free. Upgrade when you&apos;re ready to go live. Cancel any time.</p>
+        <p className="sub">Every plan starts with a {TRIAL_TEXT}. Cancel before it ends and you aren&apos;t charged for the month.</p>
         <div className="lp-plans">
-          {(["free", "mid", "premium"] as PlanId[]).map((id) => (
+          {PAID.map((id) => (
             <div key={id} className={`lp-plan ${id === "mid" ? "lp-plan-hot" : ""}`}>
               {id === "mid" && <span className="lp-tag">Most popular</span>}
               <b className="lp-plan-name">{PLANS[id].name}</b>
               <div className="lp-price">{price(id)}<span>/month</span></div>
+              <p className="lp-trial">{TRIAL_TEXT}</p>
               <p className="hint">{PLANS[id].blurb}</p>
               <ul>
                 {perks(id).map((t) => <li key={t}>{t}</li>)}
               </ul>
               <SignUpCta
                 plan={id}
-                label={id === "free" ? "Start free" : `Get ${PLANS[id].name}`}
+                label={`Try ${PLANS[id].name}`}
                 className={`btn ${id === "mid" ? "primary" : ""} lp-plan-btn`}
               />
             </div>

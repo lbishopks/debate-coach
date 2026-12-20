@@ -19,14 +19,16 @@ export type Plan = {
 };
 
 export const PLANS: Record<PlanId, Plan> = {
+  // "free" is the state of an account with no plan (never paid, or cancelled). There is no free
+  // plan any more: new people start with the paid 3-day trial (TRIAL below).
   free: {
     id: "free",
-    name: "Free",
+    name: "No plan",
     priceCents: 0,
-    limits: { live: 0, fact: 5, prep: 2 },
-    costCeiling: 0.6,
+    limits: { live: 0, fact: 0, prep: 0 },
+    costCeiling: 0,
     keepHistory: 3,
-    blurb: "Try fact checks and prep",
+    blurb: "Start a 3-day trial to use Debate Coach",
   },
   mid: {
     id: "mid",
@@ -49,6 +51,31 @@ export const PLANS: Record<PlanId, Plan> = {
 };
 
 export const PAID: PlanId[] = ["mid", "premium"];
+
+/**
+ * The 3-day trial of Mid or Premium. People pay the fee at checkout with a card, get smaller
+ * limits for `days`, then Stripe bills the plan's monthly price unless they cancel first.
+ * One trial per account. Set feeCents to 0 for a free trial that still needs a card.
+ */
+export const TRIAL = {
+  days: 3,
+  feeCents: 100,
+  /** Limits during the trial (the plan's own limits apply once it turns into a paid month). */
+  limits: { live: 60, fact: 10, prep: 3 } as Record<Meter, number>,
+  /** Most AI cost (US dollars) one trial may run up. */
+  costCeiling: 2,
+};
+
+/** "$1", "$14.99" */
+export const dollars = (cents: number) => `$${(cents / 100).toFixed(2).replace(/\.00$/, "")}`;
+
+/** The plan as it applies right now: during a trial, the smaller trial limits. */
+export function effectivePlan(plan: Plan, trialing: boolean): Plan {
+  if (!trialing || plan.priceCents === 0) return plan;
+  const limits = { ...plan.limits };
+  for (const m of Object.keys(limits) as Meter[]) limits[m] = Math.min(limits[m], TRIAL.limits[m]);
+  return { ...plan, limits, costCeiling: Math.min(plan.costCeiling, TRIAL.costCeiling) };
+}
 
 /** Stripe lookup key for each paid plan's monthly price. */
 export const lookupKey = (id: PlanId) => `debatecoach_${id}_monthly`;

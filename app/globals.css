@@ -804,3 +804,9 @@ textarea.beliefs { min-height: 70px; }
 .learned li > div { flex: 1; min-width: 0; }
 .learned li b { display: block; font-size: 12px; }
 .learned li .x { border: 0; background: transparent; color: inherit; font-size: 16px; cursor: pointer; opacity: .6; padding: 0 4px; }
+
+/* Paid 3-day trial */
+.trial-cta { display: flex; flex-direction: column; gap: 8px; border-color: var(--accent2); }
+.trial-cta .hint { margin: 0; }
+.trial-cta .btn { align-self: flex-start; }
+.plancard .trial-tag { margin: 0; font-weight: 700; color: var(--accent2); }

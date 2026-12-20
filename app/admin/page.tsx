@@ -6,7 +6,7 @@ import EmailTab from "@/components/admin/EmailTab";
 import LogsTab from "@/components/admin/LogsTab";
 
 type PlanId = "free" | "mid" | "premium";
-const PLAN_NAME: Record<PlanId, string> = { free: "Free", mid: "Mid", premium: "Premium" };
+const PLAN_NAME: Record<PlanId, string> = { free: "No plan", mid: "Mid", premium: "Premium" };
 
 type Overview = {
   users: { total: number; today: number; week: number; month: number; activeWeek: number };
@@ -251,7 +251,7 @@ function OverviewTab({ call, openUsers }: { call: Call; openUsers: () => void })
             </div>
             <p className="hint" style={{ marginTop: 10 }}>
               {o.cancelling ? `${o.cancelling} paying ${o.cancelling === 1 ? "user is" : "users are"} cancelling at the end of their month. ` : ""}
-              {o.giftedPlans ? `${o.giftedPlans} ${o.giftedPlans === 1 ? "person has" : "people have"} a plan you gave for free (counted as Free above). ` : ""}
+              {o.giftedPlans ? `${o.giftedPlans} ${o.giftedPlans === 1 ? "person has" : "people have"} a plan you gave for free (counted as No plan above). ` : ""}
               <button className="link" style={{ color: "var(--accent2)", padding: 0 }} onClick={openUsers}>See all users →</button>
             </p>
           </div>
@@ -443,7 +443,7 @@ function UserPanel({ u, call, onClose, onDone, openLogs }: { u: User; call: Call
             return (
               <button key={p} className={`chip${current ? " on" : ""}`} disabled={Boolean(busy) || current}
                 onClick={() => act("gift", { action: "gift", plan: p === "free" ? null : p }, p === "free" ? "Free gift removed." : `${PLAN_NAME[p]} given for free.`)}>
-                {p === "free" ? (u.paidPlan ? "No gift (their paid plan)" : "No gift (Free)") : PLAN_NAME[p]}
+                {p === "free" ? (u.paidPlan ? "No gift (their paid plan)" : "No gift (no plan)") : PLAN_NAME[p]}
               </button>
             );
           })}
@@ -485,7 +485,7 @@ function UserPanel({ u, call, onClose, onDone, openLogs }: { u: User; call: Call
 
 type Invite = { id: string; email: string; createdAt: number; plan: PlanId; mode: "free" | "pay" | "gift" };
 const inviteHow = (i: { plan: PlanId; mode: string }) =>
-  i.mode === "pay" ? `Pays for ${PLAN_NAME[i.plan]}` : i.mode === "gift" ? `${PLAN_NAME[i.plan]} free` : "Free plan";
+  i.mode === "pay" ? `Pays for ${PLAN_NAME[i.plan]}` : i.mode === "gift" ? `${PLAN_NAME[i.plan]} free` : "No plan (starts a trial)";
 
 function PendingInvites({ call, version }: { call: Call; version: number }) {
   const { data, load } = useLoad<{ invites: Invite[] }>(call, `/api/admin/invites?v=${version}`);
@@ -535,7 +535,7 @@ function AddUserPanel({ call, onClose, onDone }: { call: Call; onClose: () => vo
   const MODES: [typeof mode, string, string][] = [
     ["pay", "They pay", "After signing up they go straight to the payment page for the plan you pick."],
     ["gift", "Free gift", "They get the plan you pick for free, no payment. For friends, testers or creators."],
-    ["free", "Free plan", "They start on Free (5 fact checks, 2 prep sheets, no live help) and can upgrade later."],
+    ["free", "No plan", "They sign up with no plan, then start the paid 3-day trial or pay for a plan themselves."],
   ];
 
   return (
@@ -548,7 +548,7 @@ function AddUserPanel({ call, onClose, onDone }: { call: Call; onClose: () => vo
         {done ? (
           <>
             <p className="adm-ok">✓ Invite emailed to {done}.</p>
-            <p className="hint">They tap the link in the email, make their account, and {mode === "pay" ? `land on the payment page for ${PLAN_NAME[plan]}.` : mode === "gift" ? `get ${PLAN_NAME[plan]} free.` : "start on Free."} The invite works for 30 days. It shows under “Invites not used yet” until they sign up.</p>
+            <p className="hint">They tap the link in the email, make their account, and {mode === "pay" ? `land on the payment page for ${PLAN_NAME[plan]}.` : mode === "gift" ? `get ${PLAN_NAME[plan]} free.` : "start with no plan and can start the trial."} The invite works for 30 days. It shows under “Invites not used yet” until they sign up.</p>
             <div className="adm-actions">
               <button className="btn small teal" onClick={() => { setDone(""); setEmail(""); }}>Invite another</button>
               <button className="btn small" onClick={onClose}>Done</button>

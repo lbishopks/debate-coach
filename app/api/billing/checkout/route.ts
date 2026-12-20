@@ -1,11 +1,13 @@
 import { currentUser } from "@clerk/nextjs/server";
 import { NextResponse } from "next/server";
-import { getOrCreateCustomer, getPlan, portalConfig, priceFor, stripe } from "@/lib/billing";
+import { canTrial, getOrCreateCustomer, getPlan, portalConfig, priceFor, stripe, trialFeePrice } from "@/lib/billing";
 import { setupError, whoIs } from "@/lib/guard";
-import { PAID, type PlanId } from "@/lib/plans";
+import { PAID, TRIAL, type PlanId } from "@/lib/plans";
 
 // Starts a Stripe checkout for Mid or Premium. People who already pay are sent to the
 // billing page instead, where they can switch plans.
+// First time: the paid 3-day trial (fee charged now, card saved, plan billed when the trial ends).
+// Anyone who has had a trial before pays for the plan straight away.
 export async function POST(req: Request) {
   const who = await whoIs();
   if (who instanceof NextResponse) return who;
@@ -25,11 +27,24 @@ export async function POST(req: Request) {
       });
       return NextResponse.json({ url: portal.url });
     }
+    const trial = await canTrial(who.uid);
+    const fee = trial ? await trialFeePrice() : null;
     const session = await s.checkout.sessions.create({
       mode: "subscription",
       customer,
       client_reference_id: who.uid,
-      line_items: [{ price: await priceFor(plan), quantity: 1 }],
+      // The trial fee is a one-time item, so Stripe charges it today on the first invoice.
+      line_items: [{ price: await priceFor(plan), quantity: 1 }, ...(fee ? [{ price: fee, quantity: 1 }] : [])],
+      ...(trial
+        ? {
+            payment_method_collection: "always" as const,
+            subscription_data: {
+              trial_period_days: TRIAL.days,
+              trial_settings: { end_behavior: { missing_payment_method: "cancel" as const } },
+              metadata: { trial: "1", userId: who.uid },
+            },
+          }
+        : {}),
       allow_promotion_codes: true,
       success_url: `${origin}/?billing=done`,
       cancel_url: `${origin}/?billing=cancel`,
