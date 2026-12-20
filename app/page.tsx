@@ -171,12 +171,13 @@ function HomeApp() {
   // The AI argues for `side`, so the app always needs one. sideGuess: the AI filled it in from what was said
   // (shown so the user can confirm or fix it). sideOpts: two one-tap positions for the current topic.
   const [sideGuess, setSideGuess] = useState(false);
+  const heardSideRef = useRef(""); // the AI's guess of the side for a topic change waiting for the user's OK
   const [sideErr, setSideErr] = useState(false);
   const [sideOpts, setSideOpts] = useState<{ topic: string; sides: string[] }>({ topic: "", sides: [] });
   const pickSide = (s: string) => { setSide(s); setSideGuess(false); setSideErr(false); };
   useEffect(() => {
     const t = topic.trim();
-    if (!t || norm(t) === norm(sideOpts.topic)) return;
+    if (!t || t.toLowerCase() === sideOpts.topic.toLowerCase()) return;
     const id = setTimeout(() => {
       api<{ sides: string[] }>("/api/sides", { topic: t })
         .then((d) => setSideOpts({ topic: t, sides: d.sides ?? [] }))
@@ -261,7 +262,10 @@ function HomeApp() {
     const fresh = norm(t).split(" ").filter((w) => w.length > 3).map(stem);
     if (topic && fresh.length && fresh.filter((w) => old.has(w)).length / fresh.length > 0.5) return;
     if (autoTopic) switchTopic(t, undefined, 20_000, guessSide);
-    else setHeardTopic(t);
+    else {
+      heardSideRef.current = guessSide;
+      setHeardTopic(t);
+    }
   };
 
   // ----- Listening + comebacks -----
@@ -1879,7 +1883,7 @@ function HomeApp() {
           </div>
           <div className={sideErr ? "side-need" : ""}>
             <label>Your side: what do you want to prove?</label>
-            <SideChips opts={norm(sideOpts.topic) === norm(topic) ? sideOpts.sides : []} side={side} onPick={pickSide} />
+            <SideChips opts={sideOpts.topic.toLowerCase() === topic.trim().toLowerCase() ? sideOpts.sides : []} side={side} onPick={pickSide} />
             <input id="side-input" value={side} onChange={(e) => pickSide(e.target.value)} placeholder="Write it as a statement, e.g. God exists" />
             <p className={sideErr ? "error" : "hint"} style={{ margin: "6px 0 0" }}>
               {sideErr ? "Tell the AI your side first. It argues for exactly this, every time." : "The AI argues only for this side and brings the evidence for it."}
@@ -2418,7 +2422,7 @@ function HomeApp() {
                   <div>
                     <label>Your side</label>
                     <input value={side} onChange={(e) => pickSide(e.target.value)} placeholder="e.g. Guns should be banned" />
-                    <SideChips opts={norm(sideOpts.topic) === norm(topic) ? sideOpts.sides : []} side={side} onPick={pickSide} />
+                    <SideChips opts={sideOpts.topic.toLowerCase() === topic.trim().toLowerCase() ? sideOpts.sides : []} side={side} onPick={pickSide} />
                   </div>
                 </div>
                 <button className="btn primary" onClick={() => setPanel("")}>Done</button>
@@ -2505,7 +2509,7 @@ function HomeApp() {
             {!side.trim() ? (
               <>
                 <span><b>Which side are you on?</b> The AI argues for it.</span>
-                <SideChips opts={norm(sideOpts.topic) === norm(topic) ? sideOpts.sides : []} side={side} onPick={pickSide} />
+                <SideChips opts={sideOpts.topic.toLowerCase() === topic.trim().toLowerCase() ? sideOpts.sides : []} side={side} onPick={pickSide} />
                 <button className="link" onClick={() => setPanel("topic")}>✎ Type it</button>
               </>
             ) : (
@@ -2520,7 +2524,7 @@ function HomeApp() {
         {heardTopic && (
           <div className="topic-heard">
             <span>Sounds like the topic changed:</span>
-            <button className="btn small teal" onClick={() => switchTopic(heardTopic)}>Switch to “{heardTopic}”</button>
+            <button className="btn small teal" onClick={() => switchTopic(heardTopic, undefined, 0, heardSideRef.current)}>Switch to “{heardTopic}”</button>
             <button className="x" onClick={() => { dismissedRef.current.add(norm(heardTopic)); setHeardTopic(""); }} title="No, keep the topic">×</button>
           </div>
         )}
