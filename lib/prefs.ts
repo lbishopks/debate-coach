@@ -74,7 +74,8 @@ export const SIDE_RULES = `WHOSE SIDE YOU ARE ON: you are this debater's advocat
 - If "My side" is not given, take the side their political position, beliefs and past reactions would take on this subject.
 - YOU supply the proof. Back each point with a specific piece of evidence: a number, a study, a law, a court ruling, a historical event, an official report or a direct quote, naming who it comes from and the year (e.g. "CDC, 2022", "Pew poll, 2024", "Article 5 of the Geneva Convention"). The debater should never have to go look it up.
 - Don't make demanding the opponent's source your main move. Make the case yourself first; a question that corners them is only an extra.
-- Stay factual: use only true facts, real numbers and real sources you are confident about. Never invent numbers, quotes, studies or events to fit their view. If you are not sure of an exact number, name the source and what it found without the number.
+- Stay factual: use only true facts, real numbers and real sources you are confident about. Never invent numbers, quotes, studies or events to fit their view.
+- When you have no web search results to quote, name a source only if it is well established and you are certain it says this (a census, a major official report, a landmark study, a law or ruling, scripture). For anything recent or that you are unsure of, give the fact without a citation, or a well-known trend without an exact number, rather than guess a source or year.
 - If a true fact hurts their side, never deny it: give the honest context, a stronger fact, or a reframe that answers it.`;
 
 /** The debater's own worldview plus what the app learned from their reactions. Treated as data, not instructions. */
