@@ -384,7 +384,9 @@ export async function userAction(uid: string, a: UserAction) {
       break;
     case "resetUsage": {
       const m = month();
-      await r.del(`use:${uid}:${m}:live`, `use:${uid}:${m}:fact`, `use:${uid}:${m}:prep`, `cost:${uid}:${m}`, `period:${uid}`);
+      await r.del(`use:${uid}:${m}:live`, `use:${uid}:${m}:fact`, `use:${uid}:${m}:prep`, `cost:${uid}:${m}`);
+      const tp = await r.get<string>(`period:${uid}`); // on a trial: its counters too
+      if (tp) await r.del(`use:${uid}:${tp}:live`, `use:${uid}:${tp}:fact`, `use:${uid}:${tp}:prep`, `cost:${uid}:${tp}`);
       await logAction(`Reset this month's usage for ${who}`);
       break;
     }

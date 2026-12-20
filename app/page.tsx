@@ -1717,7 +1717,7 @@ export default function Home() {
         </div>
         {offerTrial && me?.trial && (
           <p className="hint">
-            The trial includes {hours(me.trial.limits.live)} of live help, {me.trial.limits.fact} fact checks and {me.trial.limits.prep} prep sheets. One trial per account.
+            <Link href="/demo">▶ Watch the 30-second demo</Link> first if you like. The trial includes {hours(me.trial.limits.live)} of live help, {me.trial.limits.fact} fact checks and {me.trial.limits.prep} prep sheets. One trial per account.
           </p>
         )}
         {(() => {

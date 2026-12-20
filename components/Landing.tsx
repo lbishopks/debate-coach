@@ -93,8 +93,9 @@ export function Landing() {
           </p>
           <div className="lp-cta">
             <SignUpCta />
-            <LogIn className="btn big" />
+            <Link className="btn big" href="/demo">▶ Watch the demo</Link>
           </div>
+          <p className="hint">Already have an account? <LogIn className="link" /></p>
           <p className="hint">{TRIAL_TEXT[0].toUpperCase() + TRIAL_TEXT.slice(1)}, then from {price("mid")}/month. Cancel any time. Works for TikTok, YouTube, Twitch, X Spaces, Discord, podcasts or in person.</p>
         </div>
 
@@ -168,7 +169,7 @@ export function Landing() {
         <h2>Ready for your next debate?</h2>
         <div className="lp-cta">
           <SignUpCta />
-          <LogIn className="btn big" />
+          <Link className="btn big" href="/demo">▶ Watch the demo</Link>
         </div>
       </section>
 

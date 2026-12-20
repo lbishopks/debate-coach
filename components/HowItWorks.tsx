@@ -82,7 +82,9 @@ const STEPS: Step[] = [
   },
 ];
 
-export function HowItWorks({ onDone, doneLabel = "Get started", overlay = false }: { onDone: () => void; doneLabel?: string; overlay?: boolean }) {
+export function HowItWorks({
+  onDone, doneLabel = "Get started", overlay = false, onSkip, endHint = "See this again any time: ☰ menu → How it works.",
+}: { onDone: () => void; doneLabel?: string; overlay?: boolean; onSkip?: () => void; endHint?: string }) {
   const [i, setI] = useState(0);
   const touchX = useRef<number | null>(null);
   const last = i === STEPS.length - 1;
@@ -108,7 +110,7 @@ export function HowItWorks({ onDone, doneLabel = "Get started", overlay = false 
     >
       <div className="demo-top">
         <span className="badge">How it works · {i + 1} of {STEPS.length}</span>
-        <button className="link" onClick={finish}>{overlay ? "Close ×" : "Skip →"}</button>
+        <button className="link" onClick={onSkip ?? finish}>{overlay ? "Close ×" : "Skip →"}</button>
       </div>
       <div className="hw-dots">
         {STEPS.map((_, n) => (
@@ -130,7 +132,7 @@ export function HowItWorks({ onDone, doneLabel = "Get started", overlay = false 
           <button className="btn big primary" onClick={() => go(1)}>Next →</button>
         )}
       </div>
-      {last && !overlay && <p className="hint" style={{ textAlign: "center" }}>See this again any time: ☰ menu → How it works.</p>}
+      {last && !overlay && endHint && <p className="hint" style={{ textAlign: "center" }}>{endHint}</p>}
     </div>
   );
 }
