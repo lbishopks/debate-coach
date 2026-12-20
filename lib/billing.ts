@@ -3,7 +3,7 @@
 import Stripe from "stripe";
 import { PAID, PLANS, TRIAL, lookupKey, type PlanId } from "@/lib/plans";
 import { planOverride } from "@/lib/flags";
-import { redis } from "@/lib/store";
+import { redis, setTrialPeriod } from "@/lib/store";
 
 let client: Stripe | null = null;
 export const billingReady = () => Boolean(process.env.STRIPE_SECRET_KEY);
@@ -75,6 +75,8 @@ export async function getPlan(uid: string, fresh = false): Promise<PlanId> {
   else await r.del(`plan:ends:${uid}`);
   if (trialEnd) await r.set(trialKey(uid), trialEnd, { ex: PLAN_CACHE_SEC * 2 });
   else await r.del(trialKey(uid));
+  // A plan the owner gives is never a trial (getPlan returns early for those).
+  await setTrialPeriod(uid, trialEnd);
   return plan;
 }
 
