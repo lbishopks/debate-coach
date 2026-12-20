@@ -86,7 +86,7 @@ function isOwn(host: string, ownHost: string): boolean {
   return (
     host === base ||
     host.endsWith("." + base) ||
-    /(^|\.)(clerk\.accounts\.dev|accounts\.dev|stripe\.com|vercel\.app)$/.test(host)
+    /(^|\.)(thedebate\.app|accounts\.dev|stripe\.com|vercel\.app)$/.test(host)
   );
 }
 
@@ -115,13 +115,14 @@ export function touchFrom(a: { src?: string; utm?: string; campaign?: string; re
 export function readTouch(v: string | undefined | null): Touch | null {
   if (!v) return null;
   try {
-    const o = JSON.parse(decodeURIComponent(v));
+    const o = JSON.parse(Buffer.from(decodeURIComponent(v), "base64url").toString("utf8"));
     return o && typeof o.s === "string" ? (o as Touch) : null;
   } catch {
     return null;
   }
 }
-export const writeTouch = (t: Touch) => encodeURIComponent(JSON.stringify(t));
+/** Cookie-safe (base64url) so it needs no escaping. */
+export const writeTouch = (t: Touch) => Buffer.from(JSON.stringify(t)).toString("base64url");
 
 /** Reads one cookie from a request. */
 export function cookieOf(req: Request, name: string): string | null {
