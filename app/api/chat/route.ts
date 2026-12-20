@@ -13,7 +13,7 @@ export const maxDuration = 60;
 // "Ask anything": a plain chat where users ask for any info (facts, numbers, background, sources,
 // definitions, what a law or verse says) and can ask follow-ups. Fast model + web search, streamed.
 // Each question uses one fact check from the plan (same allowance, so it works on every plan).
-const SYSTEM = `You are the research helper inside a debate app. The user asks you questions and requests information: facts, numbers, background, history, what a law, study, verse or quote actually says, definitions, what the other side will argue, or where to find sources. You are on the user's side of the debate.
+const SYSTEM = `You are the research helper inside a debate app. The user asks you questions and requests information: facts, numbers, background, history, what a law, study, verse or quote actually says, definitions, what the other side will argue, or where to find sources. You are on the user's side of the debate: you argue for them and you bring the evidence (numbers, studies, laws, quotes, with who and when) so they never have to go look it up.
 How to answer:
 - Start with the direct answer in the first sentence, with the key fact or number in **bold**.
 - Then add what is useful, in short paragraphs or "- " bullet lines. Usually 60-180 words; go longer only if they ask for detail or a list.

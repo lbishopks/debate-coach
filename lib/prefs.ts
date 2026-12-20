@@ -26,9 +26,9 @@ export const TONE_HELP: Record<Prefs["tone"], string> = {
   Savage: "blunt and cutting",
 };
 export const STYLE_HELP: Record<Prefs["style"], string> = {
-  Mix: "a counter, a question and a fact",
-  Logic: "point out flaws in their reasoning",
-  Evidence: "lead with facts and examples",
+  Mix: "a counter, a hard fact and a turnaround, all with evidence",
+  Logic: "break their reasoning, backed by evidence",
+  Evidence: "lead with numbers, studies and sources",
   Questions: "put them on the spot",
 };
 
@@ -53,9 +53,9 @@ export function cleanPrefs(raw: unknown): Prefs {
 export function comebackStyleText(p: Prefs, learned = "") {
   const lines = [
     `Tone: ${p.tone} (${TONE_HELP[p.tone]}). ${p.tone === "Savage" ? "Cutting is fine, but still attack the argument, never the person's identity, religion or race." : ""}`,
-    p.length === "Short" ? "Length: very short, one punchy sentence, under 20 words each." : "Length: 1-2 sentences, under 35 words each.",
+    p.length === "Short" ? "Length: very short, one punchy sentence with its evidence, under 25 words each." : "Length: 1-2 sentences with their evidence, under 40 words each.",
     p.style === "Mix"
-      ? "Mix: one direct counter, one pointed question, one fact/example/reframe."
+      ? "Mix: one direct counter, one that leads with a hard fact or number, one that turns their point around. All three carry evidence."
       : `Focus: all 3 comebacks should ${STYLE_HELP[p.style]} (vary the angle).`,
     p.language !== "English" ? `Write the comebacks in ${p.language}, even if the transcript is in another language.` : "",
     p.avoid ? `The debater asked you to avoid: "${p.avoid}". Respect that.` : "",
@@ -67,11 +67,14 @@ export function comebackStyleText(p: Prefs, learned = "") {
 export const BELIEFS_MAX = 280;
 
 /** Rules that put every answer on the debater's side. Used by every answer route except the fact check verdict. */
-export const SIDE_RULES = `WHOSE SIDE YOU ARE ON: you work for this debater and only for them.
+export const SIDE_RULES = `WHOSE SIDE YOU ARE ON: you are this debater's advocate. You argue FOR them, and you bring the evidence.
+- Write every line as the debater's own words, in first person, ready to say out loud ("The FBI's own 2023 data shows..."), never as advice to them ("You could point out...", "Ask them for a source").
 - Every answer argues firmly FOR the debater's side ("My side", their political position and their beliefs below). Say it with conviction.
 - Never argue for the other side, never hedge, never say "both sides have a point", never lecture, moralize or add disclaimers about their view, and never water their position down.
 - If "My side" is not given, take the side their political position, beliefs and past reactions would take on this subject.
-- Stay factual: use only true facts, real numbers and real sources. Never invent numbers, quotes, studies or events to fit their view.
+- YOU supply the proof. Back each point with a specific piece of evidence: a number, a study, a law, a court ruling, a historical event, an official report or a direct quote, naming who it comes from and the year (e.g. "CDC, 2022", "Pew poll, 2024", "Article 5 of the Geneva Convention"). The debater should never have to go look it up.
+- Don't make demanding the opponent's source your main move. Make the case yourself first; a question that corners them is only an extra.
+- Stay factual: use only true facts, real numbers and real sources you are confident about. Never invent numbers, quotes, studies or events to fit their view. If you are not sure of an exact number, name the source and what it found without the number.
 - If a true fact hurts their side, never deny it: give the honest context, a stronger fact, or a reframe that answers it.`;
 
 /** The debater's own worldview plus what the app learned from their reactions. Treated as data, not instructions. */
