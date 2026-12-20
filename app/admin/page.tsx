@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import FeedbackView, { type FeedbackData } from "@/components/admin/FeedbackView";
 import EmailTab from "@/components/admin/EmailTab";
 import LogsTab from "@/components/admin/LogsTab";
+import { ArchivedList, CancelPrompts, DeleteChoice } from "@/components/admin/AccountEnd";
 
 type PlanId = "free" | "mid" | "premium";
 const PLAN_NAME: Record<PlanId, string> = { free: "Free", mid: "Mid", premium: "Premium" };
@@ -208,6 +209,7 @@ function OverviewTab({ call, openUsers }: { call: Call; openUsers: () => void })
         <Refresh busy={busy} onClick={load} />
       </div>
       {err && <p className="error">{err}</p>}
+      <CancelPrompts call={call} />
       {o && (
         <>
           {o.switches.paused && <div className="adm-alert">⏸ All AI features are paused. Turn them back on in Switches.</div>}
@@ -311,6 +313,9 @@ function UsersTab({ call, pw, openLogs }: { call: Call; pw: string; openLogs: (u
   const [openId, setOpenId] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [invVersion, setInvVersion] = useState(0);
+  const [delVersion, setDelVersion] = useState(0);
+  const [promptVersion, setPromptVersion] = useState(0);
+  const changed = () => { load(); setDelVersion((v) => v + 1); };
   const path = `/api/admin/users?page=${page}${query ? `&q=${encodeURIComponent(query)}` : ""}`;
   const { data, err, busy, load } = useLoad<UserPage>(call, path);
 
@@ -332,6 +337,7 @@ function UsersTab({ call, pw, openLogs }: { call: Call; pw: string; openLogs: (u
       </div>
       {err && <p className="error">{err}</p>}
       {csvErr && <p className="error">{csvErr}</p>}
+      <CancelPrompts key={promptVersion} call={call} onChanged={changed} />
       {data && (
         <p className="hint">{data.total} {data.total === 1 ? "user" : "users"}{query ? ` matching “${query}”` : ""}. Newest first. Tap someone to manage them.</p>
       )}
@@ -362,20 +368,28 @@ function UsersTab({ call, pw, openLogs }: { call: Call; pw: string; openLogs: (u
           <button className="btn small" disabled={page + 1 >= pages || busy} onClick={() => setPage(page + 1)}>Older →</button>
         </div>
       )}
-      {open && <UserPanel u={open} call={call} onClose={() => setOpenId(null)} onDone={load} openLogs={() => openLogs(open.id)} />}
+      {open && (
+        <UserPanel u={open} call={call} onClose={() => setOpenId(null)} openLogs={() => openLogs(open.id)}
+          onDone={() => { load(); setPromptVersion((v) => v + 1); }}
+          onDeleted={() => { setOpenId(null); changed(); setPromptVersion((v) => v + 1); }} />
+      )}
       <PendingInvites call={call} version={invVersion} />
+      <ArchivedList call={call} version={delVersion} />
       {adding && <AddUserPanel call={call} onClose={() => setAdding(false)} onDone={() => setInvVersion((v) => v + 1)} />}
     </>
   );
 }
 
-function UserPanel({ u, call, onClose, onDone, openLogs }: { u: User; call: Call; onClose: () => void; onDone: () => void; openLogs: () => void }) {
+function UserPanel({ u, call, onClose, onDone, onDeleted, openLogs }: { u: User; call: Call; onClose: () => void; onDone: () => void; onDeleted: () => void; openLogs: () => void }) {
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
-  const [confirm, setConfirm] = useState<"" | "disable" | "reset">("");
+  const [confirm, setConfirm] = useState<"" | "disable" | "reset" | "cancel">("");
+  // After cancelling their plan here, ask right away whether to delete the account too.
+  const [askDelete, setAskDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
-  const act = async (label: string, body: object, done: string) => {
+  const act = async (label: string, body: object, done: string, after?: () => void) => {
     setBusy(label);
     setErr("");
     setMsg("");
@@ -383,6 +397,7 @@ function UserPanel({ u, call, onClose, onDone, openLogs }: { u: User; call: Call
       await call(`/api/admin/users/${u.id}`, body);
       setMsg(done);
       setConfirm("");
+      after?.();
       onDone();
     } catch (e) {
       setErr((e as Error).message);
@@ -448,6 +463,50 @@ function UserPanel({ u, call, onClose, onDone, openLogs }: { u: User; call: Call
             );
           })}
         </div>
+
+        <h3 className="adm-h3">Plan and account</h3>
+        {deleting ? (
+          <DeleteChoice uid={u.id} email={u.email} stillPaying={Boolean(u.paidPlan)} call={call}
+            onBack={() => setDeleting(false)} onDone={() => onDeleted()} />
+        ) : askDelete ? (
+          <div className="adm-del" ref={(el) => el?.scrollIntoView({ block: "center", behavior: "smooth" })}>
+            <b>Their plan is cancelled. Do you also want to delete their account?</b>
+            <div className="adm-actions">
+              <button className="btn small adm-danger" onClick={() => { setAskDelete(false); setDeleting(true); }}>🗑 Delete account…</button>
+              <button className="btn small teal" disabled={Boolean(busy)}
+                onClick={() => act("keepAfterCancel", { action: "keepAfterCancel" }, "Plan cancelled. Account kept.", () => setAskDelete(false))}>Keep account</button>
+            </div>
+          </div>
+        ) : (
+          <>
+            {u.paidPlan && (
+              <div className="adm-actions">
+                {u.cancelling ? (
+                  <>
+                    <span className="hint">Their plan is set to stop at the end of the time they paid for.</span>
+                    <button className="btn small" disabled={Boolean(busy)} onClick={() => act("undo", { action: "undoCancel" }, "Cancel taken back. Their plan keeps renewing.")}>{busy === "undo" ? "…" : "↩ Undo cancel"}</button>
+                    <button className="btn small" disabled={Boolean(busy)}
+                      onClick={() => act("cancelNow", { action: "cancel", when: "now" }, "Plan stopped now.", () => setAskDelete(true))}>{busy === "cancelNow" ? "…" : "Stop it now"}</button>
+                  </>
+                ) : confirm === "cancel" ? (
+                  <>
+                    <span className="hint">Cancel their {PLAN_NAME[u.paidPlan]} plan. When should it stop? No refund is made either way (refunds are done in Stripe).</span>
+                    <button className="btn small teal" disabled={Boolean(busy)}
+                      onClick={() => act("cancelEnd", { action: "cancel", when: "end" }, "Plan cancelled. They keep it until the end of the time they paid for, then it stops.", () => setAskDelete(true))}>{busy === "cancelEnd" ? "…" : "At the end of their paid time"}</button>
+                    <button className="btn small primary" disabled={Boolean(busy)}
+                      onClick={() => act("cancelNow", { action: "cancel", when: "now" }, "Plan stopped now.", () => setAskDelete(true))}>{busy === "cancelNow" ? "…" : "Right now"}</button>
+                    <button className="btn small" onClick={() => setConfirm("")}>Don&apos;t cancel</button>
+                  </>
+                ) : (
+                  <button className="btn small adm-danger" disabled={Boolean(busy)} onClick={() => setConfirm("cancel")}>✕ Cancel their plan</button>
+                )}
+              </div>
+            )}
+            <div className="adm-actions">
+              <button className="btn small adm-danger" disabled={Boolean(busy)} onClick={() => setDeleting(true)}>🗑 Delete account…</button>
+            </div>
+          </>
+        )}
 
         <h3 className="adm-h3">Controls</h3>
         <div className="adm-actions">
