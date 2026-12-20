@@ -469,7 +469,7 @@ function UserPanel({ u, call, onClose, onDone, onDeleted, openLogs }: { u: User;
           <DeleteChoice uid={u.id} email={u.email} stillPaying={Boolean(u.paidPlan)} call={call}
             onBack={() => setDeleting(false)} onDone={() => onDeleted()} />
         ) : askDelete ? (
-          <div className="adm-del">
+          <div className="adm-del" ref={(el) => el?.scrollIntoView({ block: "center", behavior: "smooth" })}>
             <b>Their plan is cancelled. Do you also want to delete their account?</b>
             <div className="adm-actions">
               <button className="btn small adm-danger" onClick={() => { setAskDelete(false); setDeleting(true); }}>🗑 Delete account…</button>
